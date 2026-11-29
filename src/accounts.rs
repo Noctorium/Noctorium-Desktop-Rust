@@ -237,8 +237,22 @@ impl YouTube {
         Ok(found)
     }
 
+    /// Liked Music, then Liked videos (`LL`): a plain YouTube video that isn't music is liked into Liked videos
+    /// alone, so reading Liked Music only lost its heart and kept it out of the likes. Liked videos failing
+    /// leaves Liked Music as it was.
     pub fn liked_songs(&self, limit: usize) -> Result<Vec<Track>, String> {
-        self.playlist_tracks("LM", limit)
+        let mut found = self.playlist_tracks("LM", limit)?;
+        if let Ok(videos) = self.playlist_tracks("LL", limit) {
+            for track in videos {
+                if found.len() >= limit {
+                    break;
+                }
+                if !found.iter().any(|t| t.id == track.id) {
+                    found.push(track);
+                }
+            }
+        }
+        Ok(found)
     }
 
     /// The personal home page: each shelf of songs, by its title.
