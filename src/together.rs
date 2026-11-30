@@ -434,7 +434,11 @@ fn ask(method: &str, path: &str, token: Option<&str>, body: Option<Value>) -> Re
     if let Some(token) = token {
         request = request.set("Authorization", &format!("Bearer {token}"));
     }
-    match body.map_or_else(|| request.clone().call(), |body| request.clone().send_json(body)) {
+    let reply = match body {
+        Some(body) => request.send_json(body),
+        None => request.call(),
+    };
+    match reply {
         Ok(reply) => reply.into_json().map_err(|_| Failure::Again("Listen Together said something that was not understood.".into())),
         Err(ureq::Error::Status(status, r)) => Err(failure(status, &r.into_json().unwrap_or_default())),
         Err(_) => Err(Failure::Again("The room could not be reached. Check your connection.".into())),
