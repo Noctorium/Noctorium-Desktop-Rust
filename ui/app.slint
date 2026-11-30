@@ -4,9 +4,9 @@
 
 import { Theme, Bridge, Icons, Palette } from "theme.slint";
 import { TrackItem, Shelf, Icon, IconButton, PlayButton, Cover, NavButton, Bar, TrackMenu, PrimaryButton, SecondaryButton } from "widgets.slint";
-import { HomePage, SearchPage, LibraryPage, SongsPageView, QueuePage, NowPlayingPage, SettingsPage, NotYetPage, LibraryItem, SongsPage, LyricLine, NowPlaying, ThemeItem } from "pages.slint";
+import { HomePage, SearchPage, LibraryPage, SongsPageView, QueuePage, NowPlayingPage, SettingsPage, ConnectPage, NotYetPage, LibraryItem, SongsPage, LyricLine, NowPlaying, ThemeItem, RoomState } from "pages.slint";
 
-export { Theme, Bridge, Icons, Palette, TrackItem, Shelf, LibraryItem, SongsPage, LyricLine, NowPlaying, ThemeItem }
+export { Theme, Bridge, Icons, Palette, TrackItem, Shelf, LibraryItem, SongsPage, LyricLine, NowPlaying, ThemeItem, RoomState }
 
 /// A theme the first-time setup offers, with the three colours its swatch is drawn in.
 export struct SetupTheme {
@@ -445,6 +445,8 @@ export component AppWindow inherits Window {
     in-out property <string> now-side: "next";
 
     in property <[ThemeItem]> themes;
+    in property <RoomState> room;
+    in-out property <string> room-code;
     in property <string> not-yet;
 
     /// The song a menu is open for.
@@ -588,6 +590,10 @@ export component AppWindow inherits Window {
                     }
                     if root.page == "settings": SettingsPage {
                         themes: root.themes;
+                    }
+                    if root.page == "connect": ConnectPage {
+                        room: root.room;
+                        room-code <=> root.room-code;
                     }
                     if root.page == "other": NotYetPage {
                         name: root.not-yet;

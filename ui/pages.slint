@@ -867,6 +867,182 @@ export component SettingsPage inherits Page {
     }
 }
 
+/// Listen Together as it stands: outside a room, making one, or in one.
+export struct RoomState {
+    signed-in: bool,
+    /// The code to check in the browser while signing in, or none.
+    sign-in-code: string,
+    /// Making or joining a room.
+    busy: bool,
+    says: string,
+    /// The room's code, or none outside one.
+    code: string,
+    members: string,
+    host: bool,
+    everyone: bool,
+}
+
+/// Connect: so far, Listen Together alone.
+export component ConnectPage inherits Page {
+    in property <RoomState> room;
+    in-out property <string> room-code;
+    function join(text: string) {
+        if (text != "") {
+            Bridge.act("room-join", text);
+            root.room-code = "";
+        }
+    }
+    VerticalLayout {
+        alignment: start;
+        padding-left: 28px;
+        padding-right: 24px;
+        padding-top: 20px;
+        padding-bottom: 24px;
+        spacing: 16px;
+        Text {
+            text: "Connect";
+            color: Theme.p.text;
+            font-size: 30px;
+            font-weight: 700;
+        }
+        Heading {
+            title: "Listen together";
+            subtitle: root.room.says;
+        }
+        if root.room.code != "": VerticalLayout {
+            alignment: start;
+            spacing: 12px;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 12px;
+                Text {
+                    text: root.room.code;
+                    color: Theme.p.accent;
+                    font-size: 28px;
+                    font-weight: 700;
+                    letter-spacing: 3px;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    SecondaryButton {
+                        text: "Copy link";
+                        clicked => {
+                            Bridge.act("room-copy", "");
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    SecondaryButton {
+                        text: "Leave";
+                        clicked => {
+                            Bridge.act("room-leave", "");
+                        }
+                    }
+                }
+            }
+            Text {
+                text: root.room.members;
+                color: Theme.p.text;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+            if root.room.host: HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                SecondaryButton {
+                    text: "Everyone has the controls";
+                    active: root.room.everyone;
+                    clicked => {
+                        Bridge.act("room-everyone", "on");
+                    }
+                }
+                SecondaryButton {
+                    text: "Only you";
+                    active: !root.room.everyone;
+                    clicked => {
+                        Bridge.act("room-everyone", "off");
+                    }
+                }
+            }
+        }
+        if root.room.code == "" && root.room.signed-in && root.room.busy: HorizontalLayout {
+            alignment: start;
+            SecondaryButton {
+                text: "Cancel";
+                clicked => {
+                    Bridge.act("room-leave", "");
+                }
+            }
+        }
+        if root.room.code == "" && root.room.signed-in && !root.room.busy: HorizontalLayout {
+            alignment: start;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                PrimaryButton {
+                    text: "Start a room";
+                    clicked => {
+                        Bridge.act("room-start", "");
+                    }
+                }
+            }
+            Field {
+                width: 240px;
+                text <=> root.room-code;
+                placeholder: "Room code or link";
+                accepted(text) => {
+                    root.join(text);
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                SecondaryButton {
+                    text: "Join";
+                    clicked => {
+                        root.join(root.room-code);
+                    }
+                }
+            }
+        }
+        if !root.room.signed-in: VerticalLayout {
+            alignment: start;
+            spacing: 12px;
+            Text {
+                text: root.room.sign-in-code == "" ? "Rooms are for people with a Noctorium account." : "Allow Noctorium in your browser. Check it shows this code:";
+                color: Theme.p.subtext;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+            if root.room.sign-in-code != "": Text {
+                text: root.room.sign-in-code;
+                color: Theme.p.accent;
+                font-size: 26px;
+                font-weight: 700;
+            }
+            HorizontalLayout {
+                alignment: start;
+                if root.room.sign-in-code == "" && !root.room.busy: PrimaryButton {
+                    text: "Sign in from your browser";
+                    clicked => {
+                        Bridge.act("sign-in", "");
+                    }
+                }
+                if root.room.sign-in-code != "": SecondaryButton {
+                    text: "Cancel";
+                    clicked => {
+                        Bridge.act("sign-in-cancel", "");
+                    }
+                }
+            }
+        }
+        Notice {
+            text: "Playing on your other devices has not moved to the Slint window yet. Start Noctorium Rust without --ui slint for the rest of Connect.";
+        }
+    }
+}
+
 /// A page the Slint window does not have yet.
 export component NotYetPage inherits Rectangle {
     in property <string> name;

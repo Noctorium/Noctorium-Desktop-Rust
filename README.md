@@ -132,14 +132,14 @@ cargo run --release -- --ui slint
 or `NOCTORIUM_UI=slint`. It drives the same app underneath — the queue, mpv, yt-dlp, the services, every
 setting — through the same actions, so the two can be switched between freely. So far it has the rail, the
 player bar, Home, Search, Library, Liked songs, Recently played and playlists, the queue with autoplay,
-Now playing with Up next and synced lyrics, every theme, and the song menu. Services, Connect, Downloads,
-Profile and most of Settings still open only in the egui window.
+Now playing with Up next and synced lyrics, every theme, the song menu, and Listen Together on Connect. Services, the rest of
+Connect, Downloads, Profile and most of Settings still open only in the egui window.
 
 The pages are in `ui/*.slint`, made into Rust by `build.rs`; `src/gui/slint_ui.rs` fills them from the app.
 It is drawn through OpenGL; `SLINT_BACKEND=winit-software` uses Slint's own renderer on a machine without it.
 On Linux, building it needs fontconfig's development files (`libfontconfig1-dev`). `NOCTORIUM_CAPTURE` takes
 pictures of it, as of the egui window: `home`, `search:<words>`, `play`, `queue`, `nowplaying`, `lyrics`,
-`library`, `liked`, `settings` and `theme:<KEY>`.
+`library`, `liked`, `settings`, `connect`, `room-start`, `room-join:<code>`, `room-leave` and `theme:<KEY>`.
 
 On Windows, prefer yt-dlp's folder build (what the installer fetches) to the one-file `yt-dlp.exe`: the
 one-file build unpacks itself into the temporary folder every time it starts, which was measured at

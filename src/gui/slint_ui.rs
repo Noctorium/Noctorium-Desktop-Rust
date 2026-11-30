@@ -365,6 +365,7 @@ impl Ui {
             }
         }
         app.toasts.iter().for_each(|t| t.text.hash(&mut h));
+        format!("{:?}", self.room()).hash(&mut h);
         h.finish()
     }
 
@@ -391,6 +392,7 @@ impl Ui {
             Page::Queue => self.build_queue(window),
             Page::NowPlaying => self.build_now_playing(window),
             Page::Settings | Page::SettingsAt(_) => self.build_settings(window),
+            Page::Connect => window.set_room(self.room()),
             other => window.set_not_yet(not_yet_name(other).into()),
         }
     }
@@ -840,6 +842,24 @@ impl Ui {
         window.set_themes(model(themes));
     }
 
+    /// Listen Together, as Connect shows it.
+    fn room(&self) -> RoomState {
+        let app = &self.app;
+        let view = app.together_view.as_ref();
+        let members: Vec<String> =
+            view.map(|v| v.members.iter().map(|m| if m.host { format!("{} (host)", m.name) } else { m.name.clone() }).collect()).unwrap_or_default();
+        RoomState {
+            signed_in: app.account.is_some(),
+            sign_in_code: app.account_browser.as_ref().map(|(start, _)| start.code.as_str()).unwrap_or_default().into(),
+            busy: app.together.is_some() || app.account_busy,
+            says: crate::together::says(view, app.together_me, app.together_live, app.together.is_some()).into(),
+            code: view.map(|v| v.code.as_str()).unwrap_or_default().into(),
+            members: members.join(", ").into(),
+            host: view.is_some_and(|v| v.room.host_id == app.together_me),
+            everyone: view.is_some_and(|v| v.room.everyone),
+        }
+    }
+
     // ---- what the window asks for ------------------------------------------------------------------
 
     fn track_at(&self, list: &str, index: i32) -> Option<Track> {
@@ -1005,6 +1025,16 @@ impl Ui {
                 Some(preset) => Action::SetTheme(preset.key),
                 None => return,
             },
+            "room-start" => Action::StartRoom,
+            "room-join" => Action::JoinRoom(argument.to_string()),
+            "room-leave" => Action::LeaveRoom,
+            "room-everyone" => Action::RoomForEveryone(argument == "on"),
+            "room-copy" => match &self.app.together_view {
+                Some(view) => Action::Copy(format!("{}/{}", crate::together::listen_url(), view.code)),
+                None => return,
+            },
+            "sign-in" => Action::AccountBrowserSignIn,
+            "sign-in-cancel" => Action::AccountBrowserSignInCancel,
             "new-playlist" => Action::CreatePlaylist { title: argument.to_string(), noctorium: true },
             "play-all" | "shuffle-all" => match self.lists.get(argument).cloned() {
                 Some(tracks) if !tracks.is_empty() => {
@@ -1093,6 +1123,7 @@ fn page_name(page: &Page) -> &'static str {
         Page::Queue => "queue",
         Page::NowPlaying => "nowplaying",
         Page::Settings | Page::SettingsAt(_) => "settings",
+        Page::Connect => "connect",
         _ => "other",
     }
 }
@@ -1105,7 +1136,6 @@ fn rail_name(page: &Page) -> String {
         Page::Playlist(id) => format!("playlist:{id}"),
         Page::Remote(url) => format!("remote:{url}"),
         Page::Services | Page::ServiceLikes(_) => "services".into(),
-        Page::Connect => "connect".into(),
         Page::Downloads => "downloads".into(),
         Page::Profile => "profile".into(),
         Page::Shortcuts => "settings".into(),
@@ -1116,7 +1146,6 @@ fn rail_name(page: &Page) -> String {
 fn not_yet_name(page: &Page) -> &'static str {
     match page {
         Page::Services => "Services",
-        Page::Connect => "Connect",
         Page::Downloads => "Downloads",
         Page::Profile => "Profile",
         Page::Shortcuts => "Keyboard shortcuts",
@@ -1269,6 +1298,9 @@ impl Capture {
                 "queue" => ui.open("queue", &window),
                 "liked" => ui.open("liked", &window),
                 "settings" => ui.open("settings", &window),
+                "connect" => ui.open("connect", &window),
+                s @ ("room-start" | "room-leave") => ui.bridge(s, "", &window),
+                s if s.starts_with("room-join:") => ui.bridge("room-join", s.trim_start_matches("room-join:"), &window),
                 "nowplaying" => {
                     window.set_now_side("next".into());
                     ui.open("nowplaying", &window)
@@ -1357,7 +1389,8 @@ mod tests {
         assert_eq!(page_name(&Page::Home), "home");
         assert_eq!(page_name(&Page::Playlist("x".into())), "songs");
         assert_eq!(page_name(&Page::SettingsAt(super::super::settings::SettingsPage::PlaybackTools)), "settings");
-        assert_eq!(page_name(&Page::Connect), "other");
+        assert_eq!(page_name(&Page::Connect), "connect");
+        assert_eq!(page_name(&Page::Downloads), "other");
         assert_eq!(rail_name(&Page::Playlist("x".into())), "playlist:x");
         assert_eq!(rail_name(&Page::Remote("https://a".into())), "remote:https://a");
         assert_eq!(not_yet_name(&Page::Services), "Services");
