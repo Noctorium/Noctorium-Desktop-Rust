@@ -83,6 +83,12 @@ pub struct User {
     pub two_step: (bool, bool),
     /// What the account is linked to, for its picture: (Discord, Telegram).
     pub linked: (bool, bool),
+    /// What people find the account by; none from a service from before usernames.
+    pub username: Option<String>,
+    /// Private: the rest of its profile is for its friends.
+    pub private: bool,
+    /// Friends, followers, following.
+    pub people: (i64, i64, i64),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -159,6 +165,12 @@ fn user_from(node: &serde_json::Value) -> Option<User> {
         has_password: node["hasPassword"].as_bool() == Some(true),
         two_step: pair(&node["twoStep"], "totp", "telegram"),
         linked: pair(&node["linked"], "discord", "telegram"),
+        username: node["username"].as_str().map(String::from),
+        private: node["private"].as_bool() == Some(true),
+        people: {
+            let count = |of: &str| node["people"][of].as_i64().unwrap_or(0);
+            (count("friends"), count("followers"), count("following"))
+        },
     })
 }
 
@@ -230,6 +242,15 @@ fn accepted((status, answer): (u16, serde_json::Value)) -> Result<serde_json::Va
 /// fresh `token`: every other sign-in, this one's old token among them, has just ended.
 pub fn change_profile(token: &str, change: serde_json::Value) -> Result<serde_json::Value, String> {
     accepted(send("POST", "/api/account/profile", Some(token), Some(change))?)
+}
+
+/// A question of the account server, and something to do there, as whoever the token is: see [`crate::people`].
+pub fn get(token: &str, path: &str) -> Result<serde_json::Value, String> {
+    accepted(send("GET", path, Some(token), None)?)
+}
+
+pub fn post(token: &str, path: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
+    accepted(send("POST", path, Some(token), Some(body))?)
 }
 
 /// A new profile picture, already a JPEG: its link.

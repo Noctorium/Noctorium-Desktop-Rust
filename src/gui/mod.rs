@@ -285,6 +285,17 @@ pub enum Action {
     /// Opens the edit details dialog for a song, with what it is called now.
     EditDetails(Track, String, String),
     AddConnectAddress(String),
+    /// Looks for people, or shows one of the listener's own lists.
+    People { query: String, list: crate::people::List },
+    /// Somebody's profile, opened or (with none) closed.
+    OpenPerson(Option<String>),
+    /// `follow`, `unfollow` or `remove`.
+    ActOnPerson { username: String, action: &'static str },
+    /// Listen Together: a new room, one joined by its code or address, leaving it, and whose the controls are.
+    StartRoom,
+    JoinRoom(String),
+    LeaveRoom,
+    RoomForEveryone(bool),
     RemoveConnectAddress(String),
     /// Follows the artist of a YouTube song, or stops.
     SetFollowing { video_id: String, channel_id: String, follow: bool },
@@ -430,6 +441,13 @@ pub enum Event {
     HotKey(crate::platform::Pressed),
     Tray(crate::tray::Command),
     ConnectKey(Result<String, String>),
+    PeopleFound { id: u64, result: Result<Vec<crate::people::Person>, String> },
+    /// Somebody's profile to open, or as they are after being followed or not; and the account again, for its counts.
+    Person { open: bool, result: Result<crate::people::Person, String>, me: Option<crate::account::User> },
+    /// From the room numbered, so that word from one already left is let go.
+    Together(u64, crate::together::News),
+    /// A song matched on YouTube Music, for the room.
+    TogetherAdd { track: Track, next: bool, now: bool },
     ConnectAsked(crate::connect::Asked),
     ConnectDone { message: Result<String, String>, handover: Option<crate::connect::Handover> },
     JobProgress { key: String, progress: f32 },
@@ -598,6 +616,9 @@ pub struct Inputs {
     pub tidal_client_secret: String,
     pub spotify_export: String,
     pub deezer_profile: String,
+    pub room_code: String,
+    pub account_username: Option<String>,
+    pub people_query: String,
     pub account_email: String,
     pub account_password: String,
     pub account_name: String,
@@ -772,6 +793,17 @@ pub struct App {
     pub widget_server: Option<crate::widgets::Server>,
     pub connect: Option<std::sync::Arc<crate::connect::Connect>>,
     pub connect_problem: Option<String>,
+    pub people: crate::people::People,
+    /// The room this player is in, with other people, and what is known of it.
+    pub together: Option<crate::together::Rooms>,
+    pub together_view: Option<crate::together::View>,
+    pub together_me: i64,
+    pub together_live: bool,
+    together_sync: crate::together::Sync,
+    /// Which room word is from: one more each time one is entered or left.
+    together_number: u64,
+    /// The song that was on when a room was started here, to go in it, and how far in.
+    together_first: Option<(Track, i64)>,
     /// The device being driven from here, by its id, and the name it went by.
     pub driving: Option<(String, String)>,
     /// Who is driving this device, by name.
@@ -1026,6 +1058,14 @@ impl App {
             widget_server: None,
             connect: None,
             connect_problem: None,
+            people: Default::default(),
+            together: None,
+            together_view: None,
+            together_me: 0,
+            together_live: false,
+            together_sync: Default::default(),
+            together_number: 0,
+            together_first: None,
             driving: None,
             driven_by: None,
             widgets_fed_at: None,
@@ -1892,7 +1932,7 @@ impl App {
                 }
             }
         }
-        if self.settings.sponsorblock && self.loaded.is_some() {
+        if self.settings.sponsorblock && self.loaded.is_some() && !self.in_room() {
             let state = self.engine.state();
             if state.status == Status::Playing {
                 if let Some(segment) = self.skipper.skip_from(state.position_ms) {
@@ -2126,7 +2166,7 @@ impl App {
 
     /// Autoplay: when the queue is down to its last song, finds songs to carry on with.
     fn maybe_fetch_radio(&mut self) {
-        if !self.settings.autoplay || self.queue.repeat != RepeatMode::Off {
+        if self.in_room() || !self.settings.autoplay || self.queue.repeat != RepeatMode::Off {
             return;
         }
         let Some(current) = self.queue.current().cloned() else { return };
@@ -2158,7 +2198,191 @@ impl App {
         });
     }
 
+    // ---- listening together -----------------------------------------------------------------------
+
+    pub fn in_room(&self) -> bool {
+        self.together_view.is_some()
+    }
+
+    /// Whether this listener may play, pause, skip and change the room's queue.
+    pub fn may_control(&self) -> bool {
+        self.together_view.as_ref().is_some_and(|v| v.room.everyone || v.room.host_id == self.together_me)
+    }
+
+    fn enter_room(&mut self, code: Option<String>) {
+        self.leave_room();
+        let Some(token) = self.account.as_ref().map(|(_, token)| token.clone()) else {
+            self.toast("Sign in to your Noctorium account to listen together.", true);
+            return;
+        };
+        self.driving = None;
+        let number = self.together_number;
+        let (events, host) = (self.events.clone(), self.host.clone());
+        self.together = Some(crate::together::Rooms::enter(token, code, move |news| {
+            let _ = events.send(Event::Together(number, news));
+            host.wake();
+        }));
+    }
+
+    /// The music plays on here, as this listener's own.
+    fn leave_room(&mut self) {
+        self.together_number += 1;
+        self.together = None;
+        self.together_view = None;
+        self.together_live = false;
+        self.together_sync = Default::default();
+        self.together_first = None;
+    }
+
+    fn room_news(&mut self, number: u64, news: crate::together::News) {
+        use crate::together::News;
+        if number != self.together_number {
+            return;
+        }
+        match news {
+            News::Joined { my_id } => self.together_me = my_id,
+            News::Lost => self.together_live = false,
+            News::Refused(why) => self.toast(why, true),
+            News::Over(why) => {
+                self.leave_room();
+                self.toast(why, true);
+            }
+            News::View(view) => {
+                self.together_live = true;
+                if self.together_view.as_ref().is_some_and(|v| v.version > view.version) {
+                    return;
+                }
+                let empty = view.room.queue.is_empty();
+                self.together_view = Some(*view);
+                if let Some((track, at)) = self.together_first.take().filter(|_| empty) {
+                    self.add_to_room(track, false, false);
+                    if at > 0 {
+                        self.room_act(serde_json::json!({ "type": "seek", "positionMs": at }));
+                    }
+                }
+                self.follow_room();
+            }
+        }
+    }
+
+    /// Makes the player what the room is.
+    fn follow_room(&mut self) {
+        use crate::together::{Do, Doing};
+        let (Some(rooms), Some(view)) = (&self.together, &self.together_view) else { return };
+        let state = self.engine.state();
+        let doing = match state.status {
+            Status::Playing if self.loaded.is_some() && state.generation == self.generation => Doing::Playing,
+            Status::Paused if self.loaded.is_some() => Doing::Paused,
+            _ => Doing::Other,
+        };
+        let todo = self.together_sync.follow(&view.room, crate::together::now_ms(), rooms.server_now(), doing, state.position_ms);
+        for step in todo {
+            match step {
+                Do::Show { tracks, index } => {
+                    self.queue.mirror(tracks, index);
+                    self.queue_changed();
+                }
+                Do::Start(index) => {
+                    self.queue.jump_to(index);
+                    self.start_current(0, false);
+                    self.queue_changed();
+                }
+                Do::Pause => self.engine.set_paused(true),
+                Do::Resume => self.engine.set_paused(false),
+                Do::Seek(ms) => self.engine.seek(ms),
+                Do::Stop => self.stop(),
+            }
+        }
+    }
+
+    fn room_act(&self, action: serde_json::Value) {
+        if let Some(rooms) = &self.together {
+            rooms.act(action);
+        }
+    }
+
+    /// An action only for whoever has the controls.
+    fn room_control(&mut self, action: serde_json::Value) {
+        if self.may_control() {
+            self.room_act(action);
+        } else {
+            self.toast("Only the host has the controls in this room. You can still add songs.", true);
+        }
+    }
+
+    fn room_item(&mut self, index: usize, kind: &str, to: Option<usize>) {
+        if let Some(item) = self.together_sync.item_at(index) {
+            self.room_control(serde_json::json!({ "type": kind, "item": item, "to": to }));
+        }
+    }
+
+    fn add_to_room(&mut self, track: Track, next: bool, now: bool) {
+        if track.provider.is_reference() {
+            let (backend, matches) = (self.backend.clone(), self.matches.clone());
+            self.spawn(move || match crate::matching::find(&matches, &backend, &track) {
+                Ok(track) => Event::TogetherAdd { track, next, now },
+                Err(why) => Event::ServiceDone { message: Err(why) },
+            });
+            return;
+        }
+        match crate::together::song_of(&track) {
+            Some(song) => self.room_act(serde_json::json!({ "type": "add", "track": song, "next": next, "now": now })),
+            None => self.toast(format!("A room plays songs from YouTube Music, YouTube and SoundCloud. {} is from {}.", track.title, track.provider.display_name()), true),
+        }
+    }
+
+    fn room_toggle(&mut self) {
+        let Some(room) = self.together_view.as_ref().map(|v| &v.room) else { return };
+        let (has_song, playing) = (room.song().is_some(), room.playing);
+        let state = self.engine.state();
+        if !has_song {
+            self.toast("Add a song to start.", false);
+        } else if !playing {
+            self.room_control(serde_json::json!({ "type": "play" }));
+        } else if self.loaded.is_some() && state.status == Status::Paused {
+            // Paused here and not in the room: this listener's own pause, undone.
+            self.together_sync.catch_up();
+            self.engine.set_paused(false);
+        } else if self.loaded.is_none() && self.resolving.is_none() {
+            self.together_sync.try_again();
+            self.follow_room();
+        } else if self.may_control() {
+            self.room_act(serde_json::json!({ "type": "pause" }));
+        } else {
+            self.engine.set_paused(true);
+        }
+    }
+
+    /// What an action is in a room, whose queue and playing are everyone's. The action back for what is the same in one.
+    fn in_the_room(&mut self, action: Action) -> Option<Action> {
+        match action {
+            Action::PlayList { mut tracks, index } if index < tracks.len() => self.add_to_room(tracks.swap_remove(index), false, true),
+            Action::PlayNext(track) => self.add_to_room(track, true, false),
+            Action::AddToQueue(track) => self.add_to_room(track, false, false),
+            Action::AddAllToQueue(tracks) => tracks.into_iter().for_each(|t| self.add_to_room(t, false, false)),
+            Action::Seek(ms) => self.room_control(serde_json::json!({ "type": "seek", "positionMs": ms })),
+            Action::Stop => {
+                self.room_control(serde_json::json!({ "type": "pause" }));
+                if self.may_control() {
+                    self.room_act(serde_json::json!({ "type": "seek", "positionMs": 0 }));
+                }
+            }
+            Action::QueueJump(index) => self.room_item(index, "jump", None),
+            Action::QueueRemove(index) => self.room_item(index, "remove", None),
+            Action::QueueMove { from, to } => self.room_item(from, "move", Some(to)),
+            Action::PlayShuffled(_) | Action::StartRadio(_) | Action::PlayStation(_) | Action::ToggleShuffle | Action::CycleRepeat
+            | Action::QueueShuffleUpcoming | Action::QueueClearUpcoming | Action::QueueClear | Action::PlaySuggestion(_) => {
+                self.toast("That is for your own queue. Leave the room to use it.", true)
+            }
+            other => return Some(other),
+        }
+        None
+    }
+
     fn toggle_play(&mut self) {
+        if self.in_room() {
+            return self.room_toggle();
+        }
         let state = self.engine.state();
         match state.status {
             Status::Playing | Status::Loading if self.loaded.is_some() => self.engine.set_paused(true),
@@ -2174,6 +2398,9 @@ impl App {
     }
 
     fn next(&mut self) {
+        if self.in_room() {
+            return self.room_control(serde_json::json!({ "type": "next" }));
+        }
         if self.queue.next(false).is_some() {
             self.start_current(0, false);
             self.queue_changed();
@@ -2181,6 +2408,9 @@ impl App {
     }
 
     fn previous(&mut self) {
+        if self.in_room() {
+            return self.room_control(serde_json::json!({ "type": "previous" }));
+        }
         // A few seconds in, Previous goes back to the start of this song; earlier, to the one before.
         let state = self.engine.state();
         if self.loaded.is_some() && state.position_ms > 4_000 {
@@ -2229,6 +2459,13 @@ impl App {
         if self.sleep == Some(Sleep::EndOfSong) {
             self.sleep = None;
             self.toast("Sleep timer: stopped at the end of the song. Good night.", false);
+            return;
+        }
+        if self.in_room() {
+            // What plays next is the room's to say.
+            if let Some(item) = self.together_sync.loaded().map(String::from) {
+                self.room_act(serde_json::json!({ "type": "ended", "item": item }));
+            }
             return;
         }
         if self.queue.next(true).is_some() {
@@ -2727,6 +2964,12 @@ impl App {
                             if let Some(email) = answer["email"].as_str() {
                                 user.email = email.into();
                             }
+                            if let Some(username) = answer["username"].as_str() {
+                                user.username = Some(username.into());
+                            }
+                            if let Some(private) = answer["private"].as_bool() {
+                                user.private = private;
+                            }
                             if answer.get("avatarUrl").is_some() {
                                 user.avatar_url = answer["avatarUrl"].as_str().map(String::from);
                             }
@@ -2738,6 +2981,7 @@ impl App {
                         }
                         let inputs = &mut self.inputs;
                         inputs.account_rename = None;
+                        inputs.account_username = None;
                         for field in [&mut inputs.account_new_email, &mut inputs.account_new_password, &mut inputs.account_current, &mut inputs.account_code] {
                             field.clear();
                         }
@@ -3057,6 +3301,27 @@ impl App {
                 Ok(key) => self.start_connect(key),
                 Err(why) => self.connect_problem = Some(why),
             },
+            Event::PeopleFound { id, result } => {
+                if id == self.people.id {
+                    self.people.loading = false;
+                    match result {
+                        Ok(found) => self.people.found = found,
+                        Err(why) => self.people.error = Some(why),
+                    }
+                }
+            }
+            Event::Person { open, result, me } => {
+                match result {
+                    Ok(person) if open => self.people.opened = Some(person),
+                    Ok(person) => self.people.replace(person),
+                    Err(why) => self.people.error = Some(why),
+                }
+                if let (Some(me), Some((user, _))) = (me, &mut self.account) {
+                    *user = me;
+                }
+            }
+            Event::Together(number, news) => self.room_news(number, news),
+            Event::TogetherAdd { track, next, now } => self.add_to_room(track, next, now),
             Event::ConnectAsked(asked) => {
                 let reply = self.answer_connect(asked.command);
                 let _ = asked.reply.send(reply);
@@ -3136,7 +3401,47 @@ impl App {
 
     fn perform(&mut self, action: Action) {
         let action = self.with_edits(action);
+        let action = if self.in_room() {
+            match self.in_the_room(action) {
+                Some(action) => action,
+                None => return,
+            }
+        } else {
+            action
+        };
         match action {
+            Action::People { query, list } => {
+                let Some((_, token)) = self.account.clone() else { return };
+                let id = self.people.id + 1;
+                self.people = crate::people::People { query, list, id, loading: true, asked: true, ..Default::default() };
+                let path = self.people.path();
+                self.spawn(move || Event::PeopleFound { id, result: crate::people::list(&token, &path) });
+            }
+            Action::OpenPerson(None) => self.people.opened = None,
+            Action::OpenPerson(Some(username)) => {
+                let Some((_, token)) = self.account.clone() else { return };
+                self.spawn(move || Event::Person { open: true, result: crate::people::person(&token, &username, None), me: None });
+            }
+            Action::ActOnPerson { username, action } => {
+                let Some((_, token)) = self.account.clone() else { return };
+                self.people.error = None;
+                self.spawn(move || {
+                    let result = crate::people::person(&token, &username, Some(action));
+                    let me = result.is_ok().then(|| crate::account::who_am_i(&token).ok()).flatten();
+                    Event::Person { open: false, result, me }
+                });
+            }
+            Action::StartRoom => {
+                let on = self.loaded.clone().map(|track| (track, self.engine.state().position_ms));
+                self.enter_room(None);
+                self.together_first = on;
+            }
+            Action::JoinRoom(text) => match crate::together::code_in(&text) {
+                Some(code) => self.enter_room(Some(code)),
+                None => self.toast("A room's code is six letters and numbers.", true),
+            },
+            Action::LeaveRoom => self.leave_room(),
+            Action::RoomForEveryone(on) => self.room_act(serde_json::json!({ "type": "everyone", "on": on })),
             Action::PlayList { tracks, index } => self.play_tracks(tracks, index),
             Action::PlayShuffled(tracks) => {
                 if tracks.is_empty() {
@@ -4233,6 +4538,8 @@ impl App {
                 self.load_deezer_profile();
             }
             Action::AccountSignOut => {
+                self.leave_room();
+                self.people = Default::default();
                 self.connect = None;
                 self.account = None;
                 self.account_stats = None;
@@ -4792,6 +5099,10 @@ impl App {
         self.track_listening();
         self.poll_authorization();
         self.run_quick_search();
+        if self.in_room() {
+            self.follow_room();
+            self.host.wake_after(Duration::from_millis(500));
+        }
         if self.sleep.is_some() || self.authorizing.is_some() {
             self.host.wake_after(Duration::from_millis(500));
         }

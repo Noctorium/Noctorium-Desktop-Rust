@@ -43,6 +43,8 @@ pub mod startup;
 pub mod store;
 pub mod theme;
 pub mod tidal;
+pub mod people;
+pub mod together;
 pub mod tools;
 pub mod tray;
 pub mod update;

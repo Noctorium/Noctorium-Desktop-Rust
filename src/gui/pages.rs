@@ -378,6 +378,92 @@ fn avatar(ui: &mut egui::Ui, palette: &theme::Palette, url: Option<&str>, name: 
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// People: the username and whether the profile is public, and finding and following others. Two people who follow each
+/// other are friends.
+fn people_section(ui: &mut egui::Ui, app: &App, username: &str, inputs: &mut Inputs, actions: &mut Vec<Action>) {
+    use crate::people::List;
+    let palette = app.palette;
+    let Some((user, _)) = &app.account else { return };
+    let people = &app.people;
+    if !people.asked {
+        actions.push(Action::People { query: String::new(), list: List::Friends });
+    }
+    heading(ui, &palette, "People", Some("Follow somebody, and when they follow you back you are friends."));
+    ui.horizontal(|ui| {
+        ui.label("@");
+        let typed = inputs.account_username.get_or_insert_with(|| username.to_string());
+        ui.add(egui::TextEdit::singleline(typed).desired_width(220.0).hint_text("username"));
+        let ready = !app.account_busy && !typed.trim().is_empty() && typed.trim() != username;
+        if ui.add_enabled(ready, egui::Button::new("Save username")).clicked() {
+            actions.push(Action::AccountProfile(serde_json::json!({ "action": "username", "username": typed.trim() })));
+        }
+    });
+    let mut private = user.private;
+    if ui.add_enabled(!app.account_busy, egui::Checkbox::new(&mut private, "Private: only friends see the rest of my profile")).changed() {
+        actions.push(Action::AccountProfile(serde_json::json!({ "action": "privacy", "private": private })));
+    }
+    ui.horizontal(|ui| {
+        let field = ui.add(egui::TextEdit::singleline(&mut inputs.people_query).hint_text("Find people by username or name").desired_width(260.0));
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.button("Find").clicked() || enter {
+            actions.push(Action::People { query: inputs.people_query.clone(), list: people.list });
+        }
+    });
+    ui.horizontal(|ui| {
+        let (friends, followers, following) = user.people;
+        for (list, count) in List::ALL.into_iter().zip([friends, followers, following]) {
+            if ui.selectable_label(!people.searching() && people.list == list, format!("{} {count}", list.label())).clicked() {
+                inputs.people_query.clear();
+                actions.push(Action::People { query: String::new(), list });
+            }
+        }
+        if people.loading {
+            ui.add(egui::Spinner::new().color(palette.accent));
+        }
+    });
+    if let Some(why) = &people.error {
+        ui.label(RichText::new(why).color(palette.error));
+    }
+    let row = |ui: &mut egui::Ui, person: &crate::people::Person, opened: bool, actions: &mut Vec<Action>| {
+        ui.horizontal(|ui| {
+            let picture = avatar(ui, &palette, person.avatar_url.as_deref(), &person.name, if opened { 48.0 } else { 36.0 });
+            let words = ui
+                .vertical(|ui| {
+                    let name = ui.add(egui::Label::new(RichText::new(&person.name).color(palette.text)).sense(egui::Sense::click()));
+                    ui.label(RichText::new(person.line()).color(palette.subtext));
+                    if opened && !person.about().is_empty() {
+                        ui.label(RichText::new(person.about()).color(palette.subtext));
+                    }
+                    name
+                })
+                .inner;
+            if picture.clicked() || words.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                actions.push(Action::OpenPerson((!opened).then(|| person.username.clone())));
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let act = |action| Action::ActOnPerson { username: person.username.clone(), action };
+                let pressed = if person.following { secondary(ui, &palette, person.follow_label()) } else { primary(ui, &palette, person.follow_label()) };
+                if pressed.clicked() {
+                    actions.push(act(if person.following { "unfollow" } else { "follow" }));
+                }
+                if person.follows_you && secondary(ui, &palette, "Remove follower").clicked() {
+                    actions.push(act("remove"));
+                }
+            });
+        });
+    };
+    if let Some(person) = &people.opened {
+        row(ui, person, true, actions);
+        ui.separator();
+    }
+    for person in &people.found {
+        row(ui, person, false, actions);
+    }
+    if people.asked && !people.loading && people.found.is_empty() && people.error.is_none() {
+        ui.label(RichText::new(people.nobody()).color(palette.faint));
+    }
+}
+
 /// The Noctorium account, as the website's account page has it: signing in, then the picture, the name, the email,
 /// the password and deleting it, each change proved with the password and a two-step code where the account has them.
 fn account_page(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<Action>) {
@@ -435,6 +521,10 @@ fn account_page(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut
             actions.push(Action::AccountProfile(serde_json::json!({ "action": "name", "name": name.trim() })));
         }
     });
+
+    if let Some(username) = user.username.clone() {
+        people_section(ui, app, &username, inputs, actions);
+    }
 
     // What proves it is the owner: the password when the account has one, a code when two-step is on.
     let (totp, telegram) = user.two_step;
@@ -3101,6 +3191,52 @@ fn profile_page(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut
     }
 }
 
+/// Listen Together: making or joining a room with other people, and, in one, its code, who is there, and whose the
+/// controls are. What plays is the player's own to show.
+fn together_card(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<Action>) {
+    use crate::together::{listen_url, says};
+    let palette = app.palette;
+    egui::Frame::new().fill(palette.card).corner_radius(egui::CornerRadius::same(theme::corner(12))).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        let view = app.together_view.as_ref();
+        ui.label(RichText::new("Listen together").font(theme::bold(16.0)).color(palette.text));
+        ui.label(RichText::new(says(view, app.together_me, app.together_live, app.together.is_some())).color(palette.subtext));
+        ui.add_space(6.0);
+        if let Some(view) = view {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&view.code).monospace().size(24.0).color(palette.accent));
+                if secondary(ui, &palette, "Copy link").clicked() {
+                    actions.push(Action::Copy(format!("{}/{}", listen_url(), view.code)));
+                }
+                if secondary(ui, &palette, "Leave").clicked() {
+                    actions.push(Action::LeaveRoom);
+                }
+            });
+            let names: Vec<String> = view.members.iter().map(|m| if m.host { format!("{} (host)", m.name) } else { m.name.clone() }).collect();
+            ui.label(RichText::new(names.join(", ")).color(palette.text));
+            if view.room.host_id == app.together_me {
+                let mut everyone = view.room.everyone;
+                if ui.checkbox(&mut everyone, "Everyone can play, pause and skip").changed() {
+                    actions.push(Action::RoomForEveryone(everyone));
+                }
+            }
+        } else if app.account.is_none() {
+            ui.label(RichText::new("Rooms are for people with a Noctorium account. Sign in under Settings to make or join one.").color(palette.faint));
+        } else if app.together.is_none() {
+            ui.horizontal(|ui| {
+                if primary(ui, &palette, "Start a room").clicked() {
+                    actions.push(Action::StartRoom);
+                }
+                let field = ui.add(egui::TextEdit::singleline(&mut inputs.room_code).hint_text("Room code or link").desired_width(180.0));
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (secondary(ui, &palette, "Join").clicked() || enter) && !inputs.room_code.trim().is_empty() {
+                    actions.push(Action::JoinRoom(std::mem::take(&mut inputs.room_code)));
+                }
+            });
+        }
+    });
+}
+
 fn connect_page(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<Action>) {
     use crate::connect::{CommandType, DeviceKind};
     let palette = app.palette;
@@ -3109,6 +3245,8 @@ fn connect_page(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut
         RichText::new("Your Noctorium on the phone, on other computers and in the terminal, on this network: send the music there, bring it back, play and pause it from here.")
             .color(palette.subtext),
     );
+    ui.add_space(8.0);
+    together_card(ui, app, inputs, actions);
     ui.add_space(8.0);
     let Some(connect) = &app.connect else {
         let why = app.connect_problem.clone().unwrap_or_else(|| {

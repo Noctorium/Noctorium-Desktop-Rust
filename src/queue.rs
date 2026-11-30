@@ -104,6 +104,11 @@ impl Queue {
         }
     }
 
+    /// The queue as somebody else has it -- a room listening together -- in place of this one's.
+    pub fn mirror(&mut self, tracks: Vec<Track>, index: isize) {
+        *self = Queue { original: tracks.clone(), tracks, current_index: index, ..Default::default() };
+    }
+
     pub fn add(&mut self, track: Track) {
         self.tracks.push(track.clone());
         self.original.push(track);
