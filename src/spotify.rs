@@ -16,7 +16,6 @@ use std::time::Duration;
 
 const BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36";
 const API: &str = "https://api.spotify.com/v1";
-const BUILT_IN_CLIENT_ID: &str = "675f916f3c524a56b6e3196b14b48935";
 const REDIRECT_PORT: u16 = 8888;
 const REDIRECT_PATH: &str = "/noctorium/spotify";
 const SCOPES: &str = "playlist-read-private playlist-read-collaborative user-library-read user-library-modify playlist-modify-public playlist-modify-private user-top-read user-read-recently-played user-read-playback-state user-modify-playback-state";
@@ -299,7 +298,7 @@ pub struct Tokens {
 }
 
 fn client_id() -> String {
-    std::env::var("NOCTORIUM_SPOTIFY_CLIENT_ID").ok().filter(|c| !c.trim().is_empty()).unwrap_or_else(|| BUILT_IN_CLIENT_ID.into())
+    std::env::var("NOCTORIUM_SPOTIFY_CLIENT_ID").ok().filter(|c| !c.trim().is_empty()).unwrap_or_default()
 }
 
 fn redirect_uri() -> String {
@@ -309,6 +308,9 @@ fn redirect_uri() -> String {
 /// Signs in: opens Spotify's own sign-in page in the browser with `open`, and waits up to five minutes for
 /// its answer at the loopback address. The secret half of PKCE never leaves this function.
 pub fn sign_in(open: impl Fn(&str)) -> Result<Tokens, String> {
+    if client_id().is_empty() {
+        return Err("Spotify needs an app to sign in through. Register one at developer.spotify.com, then start Noctorium with NOCTORIUM_SPOTIFY_CLIENT_ID set to its client id.".into());
+    }
     let (verifier, challenge) = crate::oauth::pkce();
     let state = crate::oauth::state();
     let url = format!(

@@ -1993,7 +1993,7 @@ pub(super) fn tidal_section(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, a
             }
             None if app.services.tidal_signing_in => widgets::loading(ui, &palette, "Finish signing in in your browser…"),
             None => {
-                if !app.settings.tidal_client_id.is_empty() && secondary(ui, &palette, "Sign in to Tidal").clicked() {
+                if secondary(ui, &palette, "Sign in to Tidal").clicked() {
                     actions.push(Action::TidalSignIn);
                 }
             }

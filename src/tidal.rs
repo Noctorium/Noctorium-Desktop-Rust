@@ -13,6 +13,8 @@ const TOKEN_ENDPOINT: &str = "https://auth.tidal.com/v1/oauth2/token";
 const REDIRECT_PORT: u16 = 8889;
 const REDIRECT_PATH: &str = "/noctorium/tidal";
 const SCOPES: &str = "user.read collection.read playlists.read search.read recommendations.read";
+/// Noctorium's own Tidal app, which signs in with PKCE and no secret, used until the listener gives theirs.
+pub const BUILT_IN_CLIENT_ID: &str = "B8LsXgVwtLc3owwy";
 pub const DEVELOPER_PORTAL: &str = "https://developer.tidal.com/dashboard";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

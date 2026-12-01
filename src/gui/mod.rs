@@ -1359,8 +1359,12 @@ impl App {
         };
         for provider in providers {
             let backend = self.backend.clone();
-            let query = parsed.query.clone();
-            self.spawn(move || Event::Search { id, provider, result: crate::services::search(&backend, provider, &query, 20) });
+            let (query, matches) = (parsed.query.clone(), self.matches.clone());
+            self.spawn(move || Event::Search {
+                id,
+                provider,
+                result: crate::services::search(&backend, provider, &query, 20).map(|found| crate::matching::findable(&matches, found)),
+            });
         }
         self.open(Page::Search);
     }
@@ -1805,8 +1809,11 @@ impl App {
         let parsed = bangs::parse(&text);
         let chosen = parsed.mode().filter(|m| m.offered_here()).unwrap_or(mode);
         let provider = crate::services::provider_for(chosen).first().copied().unwrap_or(ProviderType::YoutubeMusic);
-        let backend = self.backend.clone();
-        self.spawn(move || Event::QuickResults { id, result: crate::services::search(&backend, provider, &parsed.query, 8) });
+        let (backend, matches) = (self.backend.clone(), self.matches.clone());
+        self.spawn(move || Event::QuickResults {
+            id,
+            result: crate::services::search(&backend, provider, &parsed.query, 8).map(|found| crate::matching::findable(&matches, found)),
+        });
     }
 
     fn load_vk(&mut self) {
@@ -1820,7 +1827,7 @@ impl App {
 
     fn tidal_app(&self) -> crate::tidal::App {
         crate::tidal::App {
-            client_id: self.settings.tidal_client_id.clone(),
+            client_id: Some(self.settings.tidal_client_id.clone()).filter(|id| !id.is_empty()).unwrap_or_else(|| crate::tidal::BUILT_IN_CLIENT_ID.into()),
             client_secret: crate::secrets::load(&self.places, "tidal.secret").unwrap_or_default(),
         }
     }
@@ -4362,10 +4369,6 @@ impl App {
             }
             Action::TidalSignIn => {
                 let app = self.tidal_app();
-                if app.client_id.is_empty() {
-                    self.toast("Enter your Tidal app's client id first.", true);
-                    return;
-                }
                 self.services.tidal_signing_in = true;
                 self.spawn(move || Event::TidalReady { result: crate::tidal::sign_in(&app, open_externally), signed_in: true });
             }

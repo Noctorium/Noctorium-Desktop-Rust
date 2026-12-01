@@ -227,6 +227,37 @@ pub fn find(store: &std::sync::Mutex<Store>, backend: &crate::ytdlp::YtDlp, refe
     Ok(matched)
 }
 
+/// `tracks` without the references YouTube Music does not have, which could not be played. Only an answer that holds
+/// songs and none of them this one hides it: no answer says nothing about the song.
+pub fn findable(store: &std::sync::Mutex<Store>, tracks: Vec<Track>) -> Vec<Track> {
+    findable_by(store, tracks, |query| crate::ytmusic::search_songs(query, 10).unwrap_or_default())
+}
+
+fn findable_by(store: &std::sync::Mutex<Store>, tracks: Vec<Track>, ask: impl Fn(&str) -> Vec<Track> + Sync) -> Vec<Track> {
+    let has = |track: &Track| {
+        if !track.provider.is_reference() || store.lock().unwrap().get(track).is_some() {
+            return true;
+        }
+        let candidates = ask(&search_query(track));
+        match choose(track, &candidates) {
+            Some(chosen) => {
+                store.lock().unwrap().remember(track, &resolved(track, chosen));
+                true
+            }
+            None => candidates.is_empty(),
+        }
+    };
+    let mut kept = Vec::new();
+    for few in tracks.chunks(6) {
+        let answers: Vec<bool> = std::thread::scope(|scope| {
+            let asked: Vec<_> = few.iter().map(|track| scope.spawn(|| has(track))).collect();
+            asked.into_iter().map(|a| a.join().unwrap_or(true)).collect()
+        });
+        kept.extend(few.iter().zip(answers).filter(|(_, has)| *has).map(|(track, _)| track.clone()));
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,6 +302,21 @@ mod tests {
         assert_eq!(stripped_title("Song (Remastered 2009)"), "Song");
         assert_eq!(stripped_title("Mr. Blue Sky - Live"), "Mr. Blue Sky - Live");
         assert_eq!(normalize("Beyoncé – Halo!"), "beyonce halo");
+    }
+
+    #[test]
+    fn a_song_youtube_music_does_not_have_is_left_out() {
+        let store = std::sync::Mutex::new(Store::default());
+        let songs = vec![
+            track(ProviderType::Deezer, "Nowhere Else", "Nobody At All", Some(200_000)),
+            track(ProviderType::Deezer, "Song", "Band", Some(200_000)),
+            track(ProviderType::Soundcloud, "Own Sound", "Nobody", Some(200_000)),
+        ];
+        let there = vec![track(ProviderType::YoutubeMusic, "Song", "Band", Some(200_000))];
+        let kept: Vec<String> = findable_by(&store, songs.clone(), |_| there.clone()).into_iter().map(|t| t.title).collect();
+        assert_eq!(kept, ["Song", "Own Sound"]);
+        assert!(store.lock().unwrap().get(&songs[1]).is_some());
+        assert_eq!(findable_by(&store, songs.clone(), |_| vec![]), songs, "no answer hides nothing");
     }
 
     #[test]

@@ -70,7 +70,7 @@ updates) runs the installer for it once the window has closed.
   Its songs, like Spotify's, Apple Music's and Tidal's, are matched on YouTube Music to be played.
 - **Spotify**: public playlists and albums by link, your library signed in -- playlists, Liked Songs, top
   and recent tracks -- or read from Spotify's data download, and saving songs to your Liked Songs. **Apple Music**: its catalogue and charts, and your library signed
-  in from the browser. **Tidal**: signed in with your own Tidal app, its catalogue and your collection
+  in from the browser. **Tidal**: signed in with Noctorium's Tidal app or your own, its catalogue and your collection
   (beta). **Bandcamp**: search, albums and tracks, played straight from Bandcamp. **VK**: your music, playlists
   and recommendations, signed in from the browser.
 - **Connect**: the Noctorium devices on your network, signed with your Noctorium account's key -- send what

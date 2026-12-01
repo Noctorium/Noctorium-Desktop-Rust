@@ -377,7 +377,7 @@ fn tile_text(app: &App, page: SettingsPage) -> TileText {
         SettingsPage::Tidal => match &app.services.tidal_name {
             Some(name) => on(format!("Signed in as {name}"), true),
             None if !s.tidal_client_id.is_empty() => plain("Your Tidal app is set up".into()),
-            None => plain("Needs a Tidal app of your own".into()),
+            None => plain("Not signed in".into()),
         },
         SettingsPage::Scrobbling => {
             let connected: Vec<&str> = crate::scrobble::Site::ALL.iter().filter(|site| app.scrobblers.contains_key(site)).map(|site| site.name()).collect();
@@ -557,7 +557,7 @@ const INDEX: &[Entry] = &[
     e(P::Vk, "VK Music", Some("VK Music"), "Your music, playlists and recommendations, signed in from the browser.", "vk vkontakte sign in"),
     e(P::AppleMusic, "Apple Music", Some("Apple Music"), "Its catalogue and charts, and your library signed in from the browser.", "apple music itunes am storefront"),
     e(P::Deezer, "Deezer", Some("Deezer"), "Its charts, playlists and albums by link, and your public profile.", "deezer dz profile flow"),
-    e(P::Tidal, "Tidal", Some("Tidal"), "Signed in with your own Tidal app: its catalogue and your collection.", "tidal td client id client secret redirect developer"),
+    e(P::Tidal, "Tidal", Some("Tidal"), "Its catalogue and your collection, after a sign-in.", "tidal td client id client secret redirect developer"),
     e(P::Scrobbling, "Scrobbling", Some("Scrobbling"), "What you listen to, on Last.fm, Libre.fm and ListenBrainz.", "scrobble scrobbling last.fm lastfm libre.fm librefm listenbrainz token"),
     e(P::Discord, "Discord Rich Presence", Some("Discord"), "What is playing, on your Discord profile, while Discord runs on this computer.", "discord presence status rich profile activity listening playing card buttons privacy"),
     e(P::StreamWidgets, "Stream widgets", Some("Stream widgets"), "What is playing, over your stream in OBS or Streamlabs.", "obs streamlabs overlay browser source twitch widget port"),
