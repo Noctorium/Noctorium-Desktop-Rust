@@ -257,8 +257,18 @@ fn install_yt_dlp(bin: &Path, progress: &dyn Fn(f32)) -> Result<String, String> 
         // The zip holds the program at its top or in one folder; either way it ends up as bin/yt-dlp/.
         let found = find_file(&unpacking, Tool::YtDlp.executable()).ok_or("yt-dlp's zip held no yt-dlp.exe.")?;
         let root = found.parent().unwrap_or(&unpacking).to_path_buf();
-        let _ = std::fs::remove_dir_all(&target);
-        std::fs::rename(&root, &target).map_err(|e| format!("Could not put yt-dlp in place: {e}"))?;
+        // Moved aside whole rather than deleted: Windows refuses both while it is running, and a refused move leaves
+        // the old one as it was.
+        let before = bin.join(format!("{YT_DLP_FOLDER}.before"));
+        let _ = std::fs::remove_dir_all(&before);
+        if target.exists() {
+            std::fs::rename(&target, &before).map_err(|e| format!("yt-dlp is in use, so it was not replaced: {e}"))?;
+        }
+        if let Err(e) = std::fs::rename(&root, &target) {
+            let _ = std::fs::rename(&before, &target);
+            return Err(format!("Could not put yt-dlp in place: {e}"));
+        }
+        let _ = std::fs::remove_dir_all(&before);
         let _ = std::fs::remove_dir_all(&unpacking);
     } else {
         let target = bin.join(Tool::YtDlp.executable());
@@ -340,9 +350,23 @@ fn make_executable(path: &Path) {
 #[cfg(not(unix))]
 fn make_executable(_: &Path) {}
 
-/// How old a yt-dlp may be before Noctorium suggests updating it. YouTube changes often enough that a
-/// yt-dlp a few months old is more likely than not to be refused.
-pub const YT_DLP_STALE_DAYS: i64 = 90;
+/// How old a yt-dlp may be before Noctorium fetches a newer one, as the other Noctoriums do. YouTube changes often
+/// enough that a yt-dlp a few months old is more likely than not to be refused.
+pub const YT_DLP_STALE_DAYS: i64 = 14;
+
+/// Whether the yt-dlp at `path`, whose release is `age` days old, is one to fetch a newer one for. A copy of this
+/// player's own fetched lately is left, however old its release: yt-dlp may not have had another since. One named by
+/// the environment was chosen outright.
+pub fn yt_dlp_is_stale(path: &Path, age: i64, places: &Places) -> bool {
+    if age <= YT_DLP_STALE_DAYS || std::env::var_os(Tool::YtDlp.environment()).is_some_and(|v| !v.is_empty()) {
+        return false;
+    }
+    let fetched = places.bin().filter(|bin| path.starts_with(bin)).and_then(|_| path.metadata().ok()?.modified().ok());
+    match fetched.and_then(|at| at.elapsed().ok()) {
+        Some(since) => since.as_secs() as i64 / 86_400 > YT_DLP_STALE_DAYS,
+        None => true,
+    }
+}
 
 /// How many days old a yt-dlp is, from its version, which is its release date: `2026.07.04`.
 pub fn yt_dlp_age_days(version: &str) -> Option<i64> {
@@ -395,6 +419,27 @@ mod tests {
         assert!(yt_dlp_age_days("2020.01.01").unwrap() > 365);
         assert!(yt_dlp_age_days("2026.07.04.232921").is_some(), "nightly builds carry a time after the date");
         assert_eq!(yt_dlp_age_days("not a version"), None);
+    }
+
+    #[test]
+    fn an_old_yt_dlp_is_stale_unless_it_was_fetched_lately() {
+        let dir = std::env::temp_dir().join(format!("noctorium-rust-stale-{}", std::process::id()));
+        let places = Places { root: Some(dir.clone()), neighbour: None };
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let (own, other) = (dir.join("bin").join("yt-dlp"), dir.join("yt-dlp"));
+        std::fs::write(&own, b"").unwrap();
+        std::fs::write(&other, b"").unwrap();
+        assert!(yt_dlp_is_stale(&other, 150, &places), "found on PATH, months old");
+        assert!(!yt_dlp_is_stale(&other, 3, &places));
+        assert!(!yt_dlp_is_stale(&own, 150, &places), "just fetched, so there is no newer one");
+        std::fs::File::options()
+            .write(true)
+            .open(&own)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(20 * 86_400))
+            .unwrap();
+        assert!(yt_dlp_is_stale(&own, 150, &places));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

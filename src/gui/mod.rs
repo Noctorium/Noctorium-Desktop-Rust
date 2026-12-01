@@ -758,6 +758,8 @@ pub struct App {
     pub update_ready: Option<String>,
     /// A check for a newer version is under way.
     pub checking_update: bool,
+    /// A newer yt-dlp has been fetched, or tried, in this run.
+    yt_dlp_renewed: bool,
     /// When a newer version was last looked for, so one left open for days still finds it.
     pub update_checked: Instant,
     /// How syncing Noctorium playlists stands.
@@ -1034,6 +1036,7 @@ impl App {
             installing_update: false,
             update_ready: None,
             checking_update: false,
+            yt_dlp_renewed: false,
             update_checked: Instant::now(),
             playlist_sync: crate::noctplaylists::SyncStatus::default(),
             playlist_tombstones: std::collections::BTreeMap::new(),
@@ -3388,12 +3391,12 @@ impl App {
                 }
             }
             Event::ToolVersions { yt_dlp, mpv } => {
-                if let Some(days) = yt_dlp.as_deref().and_then(tools::yt_dlp_age_days) {
-                    if days > tools::YT_DLP_STALE_DAYS {
-                        self.toast(
-                            format!("yt-dlp is {days} days old, and YouTube outgrows it. Settings › Playback tools › Update."),
-                            true,
-                        );
+                // Once a run: versions are read again when the new one is in place.
+                let age = yt_dlp.as_deref().and_then(tools::yt_dlp_age_days);
+                if let (false, Some(path), Some(age)) = (self.yt_dlp_renewed, self.yt_dlp.path.clone(), age) {
+                    if tools::fetches_itself(Tool::YtDlp) && tools::yt_dlp_is_stale(&path, age, &self.places) {
+                        self.yt_dlp_renewed = true;
+                        self.perform(Action::InstallTool(Tool::YtDlp));
                     }
                 }
                 self.yt_dlp.version = yt_dlp;
