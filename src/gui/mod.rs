@@ -2439,19 +2439,21 @@ impl App {
         self.engine.stop();
     }
 
-    fn song_ended(&mut self, generation: u64, error: Option<String>) {
+    fn song_ended(&mut self, generation: u64, error: Option<String>, at_ms: i64) {
         if generation != self.generation {
             return;
         }
         if let Some(why) = error {
             let Some(track) = self.loaded.clone() else { return };
             self.loaded = None;
+            // Where the next press of play carries on from.
+            self.resume_at = at_ms;
             // An address can be refused once it is old or bound to a network the computer has left. Once
             // more, from the service, before anybody is told.
             if self.retried.insert(track.queue_key()) {
                 self.backend.forget_audio(&track.source_url);
-                self.start_current(0, false);
-            } else if matches!(track.provider, ProviderType::YoutubeMusic | ProviderType::YoutubeVideo) {
+                self.start_current(at_ms, false);
+            } else if at_ms == 0 && matches!(track.provider, ProviderType::YoutubeMusic | ProviderType::YoutubeVideo) {
                 // What a refused YouTube stream nearly always means: YouTube changed, and yt-dlp has not.
                 self.toast(
                     format!("YouTube refused “{}”. Updating yt-dlp in Settings › Playback tools usually fixes this.", track.title),
@@ -2644,10 +2646,13 @@ impl App {
                             self.toast(note, false);
                         }
                     }
-                    Err(why) => self.toast(format!("{}: {why}", track.title), true),
+                    Err(why) => {
+                        self.resume_at = start_ms;
+                        self.toast(format!("{}: {why}", track.title), true);
+                    }
                 }
             }
-            Event::Engine(EngineEvent::Ended { generation, error }) => self.song_ended(generation, error),
+            Event::Engine(EngineEvent::Ended { generation, error, at_ms }) => self.song_ended(generation, error, at_ms),
             Event::Remote { url, result } => {
                 let loaded = match result {
                     Ok(playlist) => Loadable::Ready(playlist),

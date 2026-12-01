@@ -124,7 +124,7 @@ fn mpv_plays_pauses_seeks_and_reports_the_end() {
     wait_for("seeked", &|| engine.state().position_ms >= near_end - 1_000);
     let ended = receiver.recv_timeout(Duration::from_secs(30)).expect("the end of the song is reported");
     match ended {
-        EngineEvent::Ended { generation: g, error } => {
+        EngineEvent::Ended { generation: g, error, .. } => {
             assert_eq!(g, generation);
             assert!(error.is_none(), "it finished rather than failed: {error:?}");
         }
@@ -531,4 +531,67 @@ fn a_reupload_under_a_channels_name_finds_the_songs_lyrics_as_a_close_match() {
     println!("{} — {} lines, synced {}: {}", lyrics.source, lyrics.lines.len(), lyrics.synced, lyrics.lines[0].text);
     assert_eq!(matched.title.to_lowercase(), "get lucky");
     assert!(lyrics.lines.len() > 10);
+}
+
+/// The network gone part-way, dropped or silent: what was loaded plays, and it is said where the song stopped.
+#[test]
+#[ignore]
+fn a_song_whose_network_goes_plays_what_it_has_and_says_where_it_stopped() {
+    use noctorium::mpv::{Engine, EngineEvent, Levels};
+    use std::io::{BufRead, BufReader, Write};
+    use std::time::Duration;
+    let mpv = tools::find(Tool::Mpv, &Places::system()).expect("mpv must be installed for this");
+    for silent in [false, true] {
+        // A minute of 8 kHz silence, 16 kB a second, of which eight seconds arrive.
+        let sound = 960_000u32;
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + sound).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        for word in [1u16, 1] {
+            wav.extend(word.to_le_bytes());
+        }
+        wav.extend(8_000u32.to_le_bytes());
+        wav.extend(16_000u32.to_le_bytes());
+        for word in [2u16, 16] {
+            wav.extend(word.to_le_bytes());
+        }
+        wav.extend(b"data");
+        wav.extend(sound.to_le_bytes());
+        wav.resize(44 + sound as usize, 0);
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a.wav", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (asked, stream) in server.incoming().enumerate() {
+                let Ok(mut stream) = stream else { return };
+                let wav = wav.clone();
+                std::thread::spawn(move || {
+                    for line in BufReader::new(stream.try_clone().unwrap()).lines() {
+                        if line.map_or(true, |l| l.is_empty()) {
+                            break;
+                        }
+                    }
+                    if asked == 0 {
+                        let head = format!("HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\n\r\n", wav.len());
+                        let _ = stream.write_all(head.as_bytes());
+                        let _ = stream.write_all(&wav[..128_000]);
+                    }
+                    if silent {
+                        std::thread::sleep(Duration::from_secs(120));
+                    }
+                });
+            }
+        });
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new() };
+        let engine = Engine::new(Some(mpv.clone()), levels, move |event| {
+            let _ = sender.send(event);
+        });
+        engine.play(url, None, 0, false);
+        let EngineEvent::Ended { error, at_ms, .. } = receiver.recv_timeout(Duration::from_secs(50)).expect("it is said that it stopped");
+        println!("silent {silent}: {error:?} at {at_ms}");
+        assert!(error.is_some(), "cut off, not finished");
+        assert!((6_000..9_000).contains(&at_ms), "played what it had: {at_ms}");
+    }
 }

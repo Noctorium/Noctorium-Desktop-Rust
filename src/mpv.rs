@@ -44,8 +44,9 @@ pub struct PlaybackState {
 /// What the engine tells the window about, besides the state it keeps.
 #[derive(Clone, Debug)]
 pub enum EngineEvent {
-    /// The song of `generation` came to its end; `error` says why if it stopped rather than finished.
-    Ended { generation: u64, error: Option<String> },
+    /// The song of `generation` came to its end; `error` says why if it stopped rather than finished, and
+    /// `at_ms` where.
+    Ended { generation: u64, error: Option<String>, at_ms: i64 },
 }
 
 /// How the engine plays: mpv's volume (1 is mpv's hundred), mute, speed, repeat-one, and the audio filters
@@ -171,6 +172,8 @@ struct Session {
     heard: bool,
     paused: bool,
     format_read: bool,
+    /// Since when mpv has had nothing left to play, with the network gone.
+    stalled: Option<Instant>,
 }
 
 struct Worker {
@@ -205,6 +208,7 @@ impl Worker {
                     Err(why) => (self.notify)(EngineEvent::Ended {
                         generation,
                         error: Some(why),
+                        at_ms: start_ms,
                     }),
                 }
             }
@@ -315,6 +319,7 @@ impl Worker {
             heard: false,
             paused,
             format_read: false,
+            stalled: None,
         })
     }
 
@@ -352,18 +357,23 @@ impl Worker {
             let quick = session.started.elapsed() < Duration::from_secs(3);
             let heard = session.heard;
             self.session = None;
-            *self.state.lock().unwrap() = PlaybackState {
+            let mut state = self.state.lock().unwrap();
+            let (at_ms, duration_ms) = (state.position_ms, state.duration_ms);
+            *state = PlaybackState {
                 generation,
                 ..Default::default()
             };
-            let error = if status.success() && heard {
+            drop(state);
+            let error = if status.success() && heard && cut_short(at_ms, duration_ms) && !self.levels.looping {
+                Some(STOPPED_LOADING.to_string())
+            } else if status.success() && heard {
                 None
             } else if !heard || quick {
                 Some("mpv could not play this stream.".to_string())
             } else {
                 None
             };
-            (self.notify)(EngineEvent::Ended { generation, error });
+            (self.notify)(EngineEvent::Ended { generation, error, at_ms });
             return;
         }
         if session.connection.is_none() {
@@ -376,8 +386,25 @@ impl Worker {
         let position = connection.number("time-pos");
         let duration = connection.number("duration");
         let paused = connection.boolean("pause").unwrap_or(session.paused);
+        let stalled = !paused && connection.boolean("paused-for-cache").unwrap_or(false);
         if connection.broken {
             session.connection = None;
+            return;
+        }
+        // mpv waits for ever on a connection that has gone silent.
+        if !stalled {
+            session.stalled = None;
+        } else if session.heard && session.stalled.get_or_insert_with(Instant::now).elapsed() >= STALL {
+            let generation = session.generation;
+            self.stop();
+            let mut state = self.state.lock().unwrap();
+            let at_ms = state.position_ms;
+            *state = PlaybackState {
+                generation,
+                ..Default::default()
+            };
+            drop(state);
+            (self.notify)(EngineEvent::Ended { generation, error: Some(STOPPED_LOADING.to_string()), at_ms });
             return;
         }
         if !session.format_read && position.is_some() {
@@ -410,6 +437,17 @@ impl Worker {
             state.duration_ms = (duration * 1000.0) as i64;
         }
     }
+}
+
+/// How long mpv may wait with nothing left to play before the song is started again.
+const STALL: Duration = Duration::from_secs(20);
+
+const STOPPED_LOADING: &str = "The song stopped loading. Check the connection and press play.";
+
+/// Whether a song that ended did so before its end: mpv takes a dropped connection for the end of the file. A
+/// station has no length, and is never judged.
+fn cut_short(position_ms: i64, duration_ms: i64) -> bool {
+    duration_ms > 0 && position_ms < duration_ms - 10_000
 }
 
 fn send(session: &mut Session, command: serde_json::Value) {
@@ -513,5 +551,17 @@ impl Connection {
         self.request(serde_json::json!(["get_property", name]))?
             .as_str()
             .map(String::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cut_short;
+
+    #[test]
+    fn a_song_cut_off_is_told_from_one_that_finished() {
+        assert!(cut_short(37_000, 240_000));
+        assert!(!cut_short(239_000, 240_000));
+        assert!(!cut_short(37_000, 0), "a station has no end to be short of");
     }
 }
