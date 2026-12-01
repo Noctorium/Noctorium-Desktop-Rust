@@ -35,6 +35,8 @@ macro_rules! choice {
     };
 }
 
+pub(crate) use choice;
+
 choice!(
     /// The accent: the theme's, one of Noctorium's, the cover's colour, or the listener's own.
     Accent {
@@ -177,6 +179,10 @@ choice!(
         Classic => ("Classic", "The old Windows kind: a sunken well filling with square blocks, and a raised slab for a handle."),
         Luna => ("Luna", "Windows XP's: green blocks filling a rounded white well, and its pointed handle."),
         Slider => ("Slider", "A thin groove that fills with the accent as the song plays, and a small round handle to drag."),
+        Gradient => ("Gradient", "A bar that fades in from the page to the accent, brightest where the song is."),
+        Dotted => ("Dotted", "A line of small dots, and a solid line for what has played."),
+        Thick => ("Thick", "A tall bar with the corners of a pill and a notch to hold it by."),
+        Cassette => ("Cassette", "Two reels of tape: one winds down as the song plays and the other fills."),
     }
 );
 
@@ -242,6 +248,10 @@ choice!(
     VisualiserStyle {
         #[default]
         Bars => ("Bars", "Ten bars, an octave each."),
+        Wave => ("Wave", "The same sound as one smooth line, rising and falling."),
+        Mirror => ("Mirror", "Bars growing up and down from the middle, the bass at the centre."),
+        Dots => ("Dots", "Columns of dots, lit as high as the sound reaches."),
+        Ring => ("Ring", "The sound round a circle, in rays out from it."),
         LevelMeter => ("Level meter", "Left and right, as a mixing desk shows them."),
     }
 );
@@ -277,11 +287,12 @@ impl TextSize {
 }
 
 choice!(
-    /// How Home is laid out. One so far, with more to come: Settings offers the choice already, so a layout added later
-    /// is one more entry here rather than a new setting.
+    /// How Home is laid out: the same rows, as cards, as lists or as tiles.
     HomeLayout {
         #[default]
         Classic => ("Classic", "The greeting, then your pinned songs, what you played last and each service's rows of cards."),
+        Compact => ("Compact list", "The same rows as short lists of songs, so more fits without scrolling."),
+        Tiles => ("Big tiles", "The same rows as large covers, a few to a row."),
     }
 );
 
@@ -659,6 +670,26 @@ pub struct Looks {
     pub settings_button: SettingsButton,
     /// The listener's own picture behind the secret Shadow theme, as this computer's copy of it; empty for none.
     pub shadow_picture: String,
+    pub volume: crate::morelooks::VolumeLook,
+    pub like_icon: crate::morelooks::LikeIcon,
+    pub button_shape: crate::morelooks::ButtonShape,
+    /// The player bar's tools in the listener's order; empty is as they come.
+    pub button_order: Vec<PlayerButton>,
+    /// The lyrics' own typeface; None is the one everything else is in.
+    pub lyrics_font: Option<FontChoice>,
+    pub lyrics_spacing: crate::morelooks::LyricsSpacing,
+    /// A soft light round the line being sung.
+    pub lyrics_glow: bool,
+    pub lyrics_highlight: crate::morelooks::LyricsHighlight,
+    pub day_and_night: crate::morelooks::DayAndNight,
+    pub saved_themes: Vec<crate::morelooks::SavedTheme>,
+    /// Whole looks the listener kept, and how things were before the last one was put on, as `morelooks` has them.
+    pub saved_looks: Vec<serde_json::Value>,
+    pub look_before: Option<serde_json::Value>,
+    /// The listener's own picture behind the pages, as this computer's copy of it; empty for none.
+    pub page_picture: String,
+    pub page_blur: u32,
+    pub page_dim: u32,
 }
 
 impl Default for Looks {
@@ -702,6 +733,21 @@ impl Default for Looks {
             hidden_pages: vec![],
             settings_button: SettingsButton::default(),
             shadow_picture: String::new(),
+            volume: Default::default(),
+            like_icon: Default::default(),
+            button_shape: Default::default(),
+            button_order: vec![],
+            lyrics_font: None,
+            lyrics_spacing: Default::default(),
+            lyrics_glow: false,
+            lyrics_highlight: Default::default(),
+            day_and_night: Default::default(),
+            saved_themes: vec![],
+            saved_looks: vec![],
+            look_before: None,
+            page_picture: String::new(),
+            page_blur: 12,
+            page_dim: 75,
         }
     }
 }
@@ -733,7 +779,7 @@ impl Looks {
 
     /// Whether anything needs the colour of the cover playing.
     pub fn wants_artwork_colour(&self) -> bool {
-        self.accent == Accent::Artwork || self.backdrop == NowPlayingBackdrop::Wash
+        self.accent == Accent::Artwork || self.backdrop == NowPlayingBackdrop::Wash || self.volume.style == crate::morelooks::VolumeStyle::Cover
     }
 }
 

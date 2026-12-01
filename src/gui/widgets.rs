@@ -650,7 +650,38 @@ pub fn card(ui: &mut Ui, palette: &Palette, artwork_url: Option<&str>, title: &s
 
 /// A card, with the mark of the service it is from in its corner when `badge` names one.
 pub fn card_badged(ui: &mut Ui, palette: &Palette, artwork_url: Option<&str>, title: &str, subtitle: &str, badge_of: Option<ProviderType>) -> egui::Response {
-    let size = card_size();
+    card_sized(ui, palette, card_size(), artwork_url, title, subtitle, badge_of)
+}
+
+/// A song in one short row: a small cover, with the title and the line under it beside it.
+#[allow(clippy::too_many_arguments)]
+pub fn compact_card(ui: &mut Ui, palette: &Palette, width: f32, artwork_url: Option<&str>, title: &str, subtitle: &str, badge_of: Option<ProviderType>) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 56.0), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, theme::corner(10), palette.raised.gamma_multiply(0.7));
+    }
+    let art = Rect::from_min_size(rect.min + vec2(6.0, 6.0), Vec2::splat(44.0));
+    paint_artwork(ui, palette, artwork_url, art, 8);
+    if response.hovered() {
+        ui.painter().rect_filled(art, CornerRadius::same(theme::corner(8)), Color32::from_black_alpha(110));
+        play_triangle(ui.painter(), art.center(), 8.0, Color32::WHITE);
+    }
+    let text = Rect::from_min_max(pos2(art.right() + 10.0, rect.top() + 9.0), rect.max - vec2(6.0, 0.0));
+    let mut text_ui = ui.new_child(UiBuilder::new().max_rect(text).layout(Layout::top_down(Align::Min)));
+    text_ui.spacing_mut().item_spacing.y = 1.0;
+    text_ui.add(egui::Label::new(RichText::new(title).font(theme::bold(13.5)).color(palette.text)).truncate().selectable(false));
+    text_ui.horizontal(|ui| {
+        if let Some(provider) = badge_of {
+            badge(ui, provider);
+        }
+        ui.add(egui::Label::new(RichText::new(subtitle).font(theme::regular(12.0)).color(palette.subtext)).truncate().selectable(false));
+    });
+    response
+}
+
+/// A card whose cover is `size` across.
+#[allow(clippy::too_many_arguments)]
+pub fn card_sized(ui: &mut Ui, palette: &Palette, size: f32, artwork_url: Option<&str>, title: &str, subtitle: &str, badge_of: Option<ProviderType>) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(size, size + 48.0), Sense::click());
     let art = Rect::from_min_size(rect.min, Vec2::splat(size));
     paint_artwork(ui, palette, artwork_url, art, 12);

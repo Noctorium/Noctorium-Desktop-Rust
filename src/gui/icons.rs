@@ -3,6 +3,7 @@
 //! Kotlin desktop offers.
 
 use crate::looks::IconSet;
+use crate::morelooks::{ButtonShape, LikeIcon};
 use crate::theme::Palette;
 use eframe::egui::{self, vec2, Align2, Color32, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -56,6 +57,22 @@ impl Icon {
 }
 
 static SET: AtomicU8 = AtomicU8::new(0);
+static LIKE: AtomicU8 = AtomicU8::new(0);
+static BUTTONS: AtomicU8 = AtomicU8::new(0);
+
+/// What likes a song and the shape behind the buttons, set each frame from the settings.
+pub fn set_buttons(like: LikeIcon, shape: ButtonShape) {
+    LIKE.store(like as u8, Ordering::Relaxed);
+    BUTTONS.store(shape as u8, Ordering::Relaxed);
+}
+
+pub fn button_shape() -> ButtonShape {
+    match BUTTONS.load(Ordering::Relaxed) {
+        1 => ButtonShape::Square,
+        2 => ButtonShape::Plain,
+        _ => ButtonShape::Round,
+    }
+}
 
 /// The set in force; the app sets it each frame from the settings.
 pub fn set_icon_set(set: IconSet) {
@@ -84,7 +101,15 @@ pub fn icon_button(ui: &mut Ui, palette: &Palette, icon: Icon, size: f32, active
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let colour = if active { palette.accent } else if response.hovered() { palette.text } else { palette.subtext };
     if response.hovered() {
-        ui.painter().circle_filled(rect.center(), size / 2.0, palette.raised.gamma_multiply(0.8));
+        match button_shape() {
+            ButtonShape::Round => {
+                ui.painter().circle_filled(rect.center(), size / 2.0, palette.raised.gamma_multiply(0.8));
+            }
+            ButtonShape::Square => {
+                ui.painter().rect_filled(rect, crate::theme::corner(8), palette.raised.gamma_multiply(0.8));
+            }
+            ButtonShape::Plain => {}
+        }
     }
     paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(size * 0.52)), icon, colour);
     if active {
@@ -96,6 +121,33 @@ pub fn icon_button(ui: &mut Ui, palette: &Palette, icon: Icon, size: f32, active
 /// An icon filling `rect`, in `colour`, in the set in force.
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, colour: Color32) {
     let set = icon_set();
+    let like = LIKE.load(Ordering::Relaxed);
+    if like != 0 && matches!(icon, Icon::Heart | Icon::HeartFilled) {
+        let pen = Pen { painter, rect, colour, set };
+        let shapes: Vec<Vec<(f32, f32)>> = if like == LikeIcon::Star as u8 {
+            vec![(0..10)
+                .map(|i| {
+                    let (turn, reach) = (i as f32 * std::f32::consts::PI / 5.0, if i % 2 == 0 { 1.0 } else { 0.42 });
+                    (turn.sin() * reach, -turn.cos() * reach)
+                })
+                .collect()]
+        } else {
+            vec![
+                vec![(-0.3, -0.05), (0.05, -0.9), (0.35, -0.75), (0.2, -0.2), (0.85, -0.2), (0.7, 0.8), (-0.3, 0.8)],
+                vec![(-0.9, -0.05), (-0.5, -0.05), (-0.5, 0.8), (-0.9, 0.8)],
+            ]
+        };
+        for points in shapes {
+            let n = points.len() as f32;
+            let centre = if points.len() == 10 { (0.0, 0.0) } else if n == 4.0 { (-0.7, 0.4) } else { (0.1, 0.2) };
+            if icon == Icon::HeartFilled {
+                pen.fill(&points, centre, colour);
+            } else {
+                painter.add(Shape::closed_line(points.iter().map(|p| pen.at(*p)).collect(), Stroke::new(pen.width() * 0.8, colour)));
+            }
+        }
+        return;
+    }
     if set == IconSet::Standard || matches!(icon, Icon::Moon | Icon::Connect) {
         painter.text(rect.center(), Align2::CENTER_CENTER, icon.glyph(), crate::theme::regular(rect.height()), colour);
         return;

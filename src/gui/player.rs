@@ -1,11 +1,12 @@
 //! The player along the bottom, and the lyrics beside the page.
 
 use super::widgets::{self, icon_button, pause_bars, play_triangle};
-use super::{Action, App, Inputs, Loadable, Page};
+use super::{drawing, volume, Action, App, Inputs, Loadable, Page};
 use crate::domain::format_duration;
 use super::icons::{self, Icon};
 use crate::looks::{IconSet, LyricsAlignment, PlayerBarPosition, PlayerBarStyle, PlayerButton, ProgressBarStyle, SurfaceStyle};
 use crate::lyrics::Lyrics;
+use crate::morelooks::{ButtonShape, LyricsHighlight, VolumeOpens};
 use crate::mpv::Status;
 use crate::queue::RepeatMode;
 use crate::theme;
@@ -234,18 +235,29 @@ fn play_button(ui: &mut egui::Ui, app: &App, size: f32, actions: &mut Vec<Action
     let state = app.engine.state();
     let (rect, play) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let fill = if play.hovered() { theme::mix(palette.text, palette.accent, 0.25) } else { palette.text };
-    ui.painter().circle_filled(rect.center(), size / 2.0, fill);
+    let shape = icons::button_shape();
+    match shape {
+        ButtonShape::Round => {
+            ui.painter().circle_filled(rect.center(), size / 2.0, fill);
+        }
+        ButtonShape::Square => {
+            ui.painter().rect_filled(rect, theme::corner((size * 0.24) as u8), fill);
+        }
+        ButtonShape::Plain => {}
+    }
+    let ink = if shape == ButtonShape::Plain { fill } else { palette.page };
+    let size = if shape == ButtonShape::Plain { size * 1.35 } else { size };
     let busy = app.resolving.is_some() || state.status == Status::Loading;
     let glyph = Rect::from_center_size(rect.center(), Vec2::splat(size * 0.38));
     if busy {
-        egui::Spinner::new().color(palette.page).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(size * 0.48)));
+        egui::Spinner::new().color(ink).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(size * 0.48)));
     } else if icons::icon_set() != IconSet::Standard {
         let icon = if state.status == Status::Playing { Icon::Pause } else { Icon::Play };
-        icons::paint(ui.painter(), glyph, icon, palette.page);
+        icons::paint(ui.painter(), glyph, icon, ink);
     } else if state.status == Status::Playing {
-        pause_bars(ui.painter(), rect.center(), size * 0.163, palette.page);
+        pause_bars(ui.painter(), rect.center(), size * 0.163, ink);
     } else {
-        play_triangle(ui.painter(), rect.center() + vec2(size * 0.033, 0.0), size * 0.185, palette.page);
+        play_triangle(ui.painter(), rect.center() + vec2(size * 0.033, 0.0), size * 0.185, ink);
     }
     if play.on_hover_text("Play or pause (Space)").clicked() {
         actions.push(Action::TogglePlay);
@@ -288,7 +300,7 @@ fn tools_width(app: &App, compact: bool) -> f32 {
     let button = 38.0;
     let mut width = 8.0;
     if looks.shows(PlayerButton::Volume) {
-        width += if compact { 90.0 } else { 110.0 } + 6.0 + button;
+        width += button + if looks.volume.opens == VolumeOpens::Inline { if compact { 96.0 } else { 116.0 } } else { 0.0 };
     }
     for shown in [PlayerButton::Queue, PlayerButton::Lyrics, PlayerButton::Devices, PlayerButton::Stop] {
         if looks.shows(shown) {
@@ -331,23 +343,8 @@ fn repeat_icon(app: &App) -> (Icon, &'static str) {
     }
 }
 
-fn speaker_icon(app: &App) -> Icon {
-    if app.settings.muted || app.settings.volume == 0.0 {
-        Icon::Mute
-    } else if app.settings.volume < 0.5 {
-        Icon::VolumeLow
-    } else {
-        Icon::Volume
-    }
-}
-
-fn volume_slider(ui: &mut egui::Ui, app: &App, width: f32, actions: &mut Vec<Action>) {
-    let mut volume = app.settings.volume;
-    let slider = ui.add_sized(vec2(width, 20.0), egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false).trailing_fill(true));
-    if slider.changed() {
-        actions.push(Action::SetVolume(volume));
-    }
-}
+/// The bar's tools, from the left, as they come; the listener may have them in an order of their own.
+pub const TOOLS: [PlayerButton; 6] = [PlayerButton::Stop, PlayerButton::Speed, PlayerButton::Devices, PlayerButton::SleepTimer, PlayerButton::Lyrics, PlayerButton::Queue];
 
 /// Volume, the queue, the lyrics, the sleep timer, from the right edge of `rect` leftwards.
 fn tools(ui: &mut egui::Ui, app: &App, rect: Rect, compact: bool, actions: &mut Vec<Action>) {
@@ -357,28 +354,30 @@ fn tools(ui: &mut egui::Ui, app: &App, rect: Rect, compact: bool, actions: &mut 
     let mut row = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::right_to_left(Align::Center)));
     row.spacing_mut().item_spacing.x = 6.0;
     if looks.shows(PlayerButton::Volume) {
-        volume_slider(&mut row, app, if compact { 90.0 } else { 110.0 }, actions);
-        if icons::icon_button(&mut row, &palette, speaker_icon(app), 32.0, false, &format!("Volume {:.0}% (M mutes)", app.settings.volume * 100.0)).clicked() {
-            actions.push(Action::ToggleMute);
-        }
+        volume::control(&mut row, app, if compact { 90.0 } else { 110.0 }, actions, |ui, icon, _, hint| icons::icon_button(ui, &palette, icon, 32.0, false, hint));
     }
-    if looks.shows(PlayerButton::Queue) && icons::icon_button(&mut row, &palette, Icon::Queue, 32.0, app.page == Page::Queue, "Queue").clicked() {
+    for tool in crate::morelooks::in_order(&TOOLS, &looks.button_order).into_iter().rev() {
+    if !looks.shows(tool) {
+        continue;
+    }
+    if tool == PlayerButton::Queue && icons::icon_button(&mut row, &palette, Icon::Queue, 32.0, app.page == Page::Queue, "Queue").clicked() {
         actions.push(if app.page == Page::Queue { Action::Back } else { Action::Open(Page::Queue) });
     }
-    if looks.shows(PlayerButton::Lyrics) && icons::icon_button(&mut row, &palette, Icon::Lyrics, 32.0, app.settings.lyrics_open, "Lyrics (Ctrl+L)").clicked() {
+    if tool == PlayerButton::Lyrics && icons::icon_button(&mut row, &palette, Icon::Lyrics, 32.0, app.settings.lyrics_open, "Lyrics (Ctrl+L)").clicked() {
         actions.push(Action::ToggleLyrics);
     }
-    if looks.shows(PlayerButton::SleepTimer) {
+    if tool == PlayerButton::SleepTimer {
         sleep_button(&mut row, app, actions);
     }
-    if looks.shows(PlayerButton::Devices) && icons::icon_button(&mut row, &palette, Icon::Connect, 32.0, app.page == Page::Connect, "Devices and Connect").clicked() {
+    if tool == PlayerButton::Devices && icons::icon_button(&mut row, &palette, Icon::Connect, 32.0, app.page == Page::Connect, "Devices and Connect").clicked() {
         actions.push(Action::Open(Page::Connect));
     }
-    if looks.shows(PlayerButton::Speed) {
+    if tool == PlayerButton::Speed {
         speed_button(&mut row, app, actions);
     }
-    if looks.shows(PlayerButton::Stop) && icons::icon_button(&mut row, &palette, Icon::Stop, 32.0, false, "Stop").clicked() {
+    if tool == PlayerButton::Stop && icons::icon_button(&mut row, &palette, Icon::Stop, 32.0, false, "Stop").clicked() {
         actions.push(Action::Stop);
+    }
     }
     if crate::audio::boost::is_on(app.settings.boost_percent) {
         row.label(RichText::new(crate::audio::boost::times_label(app.settings.boost_percent)).font(theme::bold(11.5)).color(palette.accent))
@@ -511,10 +510,7 @@ fn taskbar(ui: &mut egui::Ui, app: &App, full: Rect, bar: &Bar, actions: &mut Ve
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(20));
     }
     let mut tray_ui = ui.new_child(UiBuilder::new().max_rect(tray.shrink2(vec2(56.0, 0.0)).translate(vec2(-46.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
-    volume_slider(&mut tray_ui, app, 80.0, actions);
-    if icons::icon_button(&mut tray_ui, &palette, speaker_icon(app), 26.0, false, "Mute (M)").clicked() {
-        actions.push(Action::ToggleMute);
-    }
+    volume::control(&mut tray_ui, app, 80.0, actions, |ui, icon, _, hint| icons::icon_button(ui, &palette, icon, 26.0, false, hint));
     // The song, as the window in use: a pressed button, with previous, play and next beside it.
     let task = Rect::from_min_max(pos2(start.right() + 10.0, full.top()), pos2((start.right() + 330.0).min(tray.left() - 130.0), full.bottom()));
     let held = ui.interact(task, ui.id().with("task"), Sense::click());
@@ -625,10 +621,7 @@ fn toolbar(ui: &mut egui::Ui, app: &App, full: Rect, bar: &Bar, more: bool, inpu
     let right = Rect::from_min_max(pos2(full.right() - right_width, full.top()), full.max);
     let mut tools_row = ui.new_child(UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center)));
     tools_row.spacing_mut().item_spacing.x = 2.0;
-    volume_slider(&mut tools_row, app, 90.0, actions);
-    if icons::flat_button(&mut tools_row, &palette, speaker_icon(app), app.settings.muted, "Mute (M)").clicked() {
-        actions.push(Action::ToggleMute);
-    }
+    volume::control(&mut tools_row, app, 90.0, actions, |ui, icon, muted, hint| icons::flat_button(ui, &palette, icon, muted, hint));
     if more {
         let speeds = [0.75_f32, 1.0, 1.25, 1.5, 2.0];
         let now = app.settings.speed;
@@ -875,6 +868,10 @@ fn paint_progress(ui: &egui::Ui, app: &App, track: Rect, fraction: f32, duration
             painter.circle_filled(pos2(played_x, cy), if hot { 7.0 } else { 6.0 }, palette.text);
             painter.circle_stroke(pos2(played_x, cy), if hot { 7.0 } else { 6.0 }, Stroke::new(1.0_f32, palette.line));
         }
+        ProgressBarStyle::Gradient => drawing::gradient_seek(painter, thin(6.0), played_x, unlit, palette.accent, hot),
+        ProgressBarStyle::Dotted => drawing::dotted_seek(painter, thin(6.0), played_x, unlit, palette.accent, hot),
+        ProgressBarStyle::Thick => drawing::thick_seek(painter, thin(18.0), played_x, unlit, palette.accent, palette.on_accent),
+        ProgressBarStyle::Cassette => drawing::cassette_seek(painter, track, fraction, unlit, palette.accent, palette.card),
         ProgressBarStyle::Classic => {
             let colours = theme::skin().windows98().copied().unwrap_or(theme::WINDOWS_98);
             let groove = thin(6.0);
@@ -971,13 +968,29 @@ pub(super) fn lyric_lines(ui: &mut egui::Ui, app: &App, lyrics: &Lyrics, centred
             } else {
                 palette.text
             };
-            let size = if is_current { 21.0 } else { 18.0 } * scale;
+            let looks = &app.settings.looks;
+            let size = match (is_current, looks.lyrics_highlight) {
+                (true, LyricsHighlight::Larger) => 27.0,
+                (true, _) => 21.0,
+                (false, _) => 18.0,
+            } * scale;
+            // What lies behind the line, put in once where the line is, is known.
+            let behind = [ui.painter().add(egui::Shape::Noop), ui.painter().add(egui::Shape::Noop)];
             let response = ui.add(
-                egui::Label::new(RichText::new(&line.text).font(theme::bold(size)).color(colour))
+                egui::Label::new(RichText::new(&line.text).font(theme::lyric(size)).color(colour))
                     .wrap()
                     .halign(align)
                     .sense(if line.start_ms.is_some() { Sense::click() } else { Sense::hover() }),
             );
+            if is_current {
+                if looks.lyrics_glow {
+                    let light = egui::epaint::Shadow { offset: [0, 0], blur: 26, spread: 0, color: palette.accent.gamma_multiply(0.38) };
+                    ui.painter().set(behind[0], light.as_shape(response.rect.shrink(4.0), 12));
+                }
+                if looks.lyrics_highlight == LyricsHighlight::Pill {
+                    ui.painter().set(behind[1], egui::Shape::rect_filled(response.rect.expand2(vec2(10.0, 4.0)), theme::corner(12), palette.accent.gamma_multiply(0.24)));
+                }
+            }
             if let Some(start) = line.start_ms {
                 if response.clicked() {
                     actions.push(Action::Seek(start));
@@ -989,7 +1002,7 @@ pub(super) fn lyric_lines(ui: &mut egui::Ui, app: &App, lyrics: &Lyrics, centred
             if is_current && moved {
                 response.scroll_to_me(Some(Align::Center));
             }
-            ui.add_space(10.0);
+            ui.add_space(10.0 * app.settings.looks.lyrics_spacing.scale());
         }
         ui.add_space(20.0);
         ui.label(RichText::new(&lyrics.source).font(theme::regular(11.5)).color(palette.faint));

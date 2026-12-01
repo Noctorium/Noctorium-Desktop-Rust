@@ -57,6 +57,13 @@ pub const PRESETS: &[ThemePreset] = &[
     plain("NOCTORIUM_NIGHT", "Night", "Noctorium", c(0x000000, 0x07050A, 0x15101C, 0xF8F4FF, 0xCFC5DA, 0xB47CFF, false)),
     plain("NOCTORIUM_DUSK", "Dusk", "Noctorium", c(0x0D0B12, 0x141019, 0x1D1826, 0xF3F1F8, 0xC9C2D6, 0xB47CFF, false)),
     plain("NOCTORIUM_DAY", "Day", "Noctorium", c(0xFAF7FF, 0xFFFFFF, 0xECE6F6, 0x1A1425, 0x5B5470, 0x7C3AED, true)),
+    plain("NOCTORIUM_OCEAN", "Ocean", "Noctorium", c(0x04101A, 0x061622, 0x0E2436, 0xEAF6FF, 0xA9C6DA, 0x3FB6F0, false)),
+    plain("NOCTORIUM_FOREST", "Forest", "Noctorium", c(0x07110B, 0x0B1810, 0x14261A, 0xEEF7EF, 0xB0C8B5, 0x5FCB7E, false)),
+    plain("NOCTORIUM_SUNSET", "Sunset", "Noctorium", c(0x160A12, 0x1F0E18, 0x2E1622, 0xFFF1E8, 0xDDB8B0, 0xFF8A4C, false)),
+    plain("NOCTORIUM_AMBER", "Amber", "Noctorium", c(0x0A0700, 0x100B02, 0x1C1405, 0xFFE2B0, 0xC79A4B, 0xFF9F1A, false)),
+    plain("NOCTORIUM_SAKURA", "Sakura", "Noctorium", c(0xFFF6F8, 0xFFFFFF, 0xFBE3EA, 0x3A1E28, 0x7E5765, 0xC2255C, true)),
+    plain("NOCTORIUM_PAPER", "Paper", "Noctorium", c(0xF7F3EA, 0xFFFDF7, 0xE9E2D2, 0x2B2620, 0x6B6156, 0x8A4B2A, true)),
+    plain("NOCTORIUM_CONTRAST", "High contrast", "Noctorium", c(0x000000, 0x0A0A0A, 0x1A1A1A, 0xFFFFFF, 0xE6E6E6, 0xFFC800, false)),
     plain("CRIMSON", "Crimson", "Crimson", c(0x000000, 0x080203, 0x170609, 0xFFF1F3, 0xD6B4BA, 0xE0243F, false)),
     plain("CRIMSON_SCARLET", "Scarlet", "Crimson", c(0x000000, 0x110404, 0x230A0B, 0xFFF4F1, 0xE0BBB5, 0xFF3B36, false)),
     plain("CRIMSON_GARNET", "Garnet", "Crimson", c(0x000000, 0x0F0307, 0x2A0B15, 0xFAEAEE, 0xCFA7B1, 0xC81E45, false)),
@@ -69,6 +76,15 @@ pub const PRESETS: &[ThemePreset] = &[
     plain("GRUVBOX", "Gruvbox", "Gruvbox", c(0x282828, 0x1D2021, 0x3C3836, 0xEBDBB2, 0xA89984, 0xFE8019, false)),
     plain("ROSE_PINE", "Rosé Pine", "Rosé Pine", c(0x191724, 0x1F1D2E, 0x26233A, 0xE0DEF4, 0x908CAA, 0xC4A7E7, false)),
     plain("TOKYO_NIGHT", "Tokyo Night", "Tokyo Night", c(0x1A1B26, 0x16161E, 0x24283B, 0xC0CAF5, 0xA9B1D6, 0x7AA2F7, false)),
+    plain("EVERFOREST_DARK", "Everforest Dark", "Everforest", c(0x2D353B, 0x232A2E, 0x3D484D, 0xD3C6AA, 0x9DA9A0, 0xE69875, false)),
+    plain("EVERFOREST_LIGHT", "Everforest Light", "Everforest", c(0xFDF6E3, 0xEFEBD4, 0xE6E2CC, 0x4D5960, 0x5F6C74, 0x5E7A13, true)),
+    plain("KANAGAWA", "Kanagawa", "Kanagawa", c(0x1F1F28, 0x16161D, 0x2A2A37, 0xDCD7BA, 0xC8C093, 0x7E9CD8, false)),
+    plain("MONOKAI", "Monokai", "Monokai", c(0x272822, 0x1E1F1C, 0x3E3D32, 0xF8F8F2, 0xB5B19F, 0xA6E22E, false)),
+    plain("ONE_DARK", "One Dark", "One Dark", c(0x282C34, 0x21252B, 0x3A3F4B, 0xBCC3CF, 0x9199A8, 0x61AFEF, false)),
+    plain("NIGHT_OWL", "Night Owl", "Night Owl", c(0x011627, 0x01111D, 0x1D3B53, 0xD6DEEB, 0x8FA9BF, 0x82AAFF, false)),
+    plain("AYU_DARK", "Ayu Dark", "Ayu", c(0x0B0E14, 0x0F131A, 0x1C212B, 0xE6E1CF, 0x8A9199, 0xE6B450, false)),
+    plain("AYU_LIGHT", "Ayu Light", "Ayu", c(0xF8F9FA, 0xFFFFFF, 0xEBEEF0, 0x50565B, 0x6E7378, 0xA85400, true)),
+    plain("SYNTHWAVE", "Synthwave", "Synthwave", c(0x262335, 0x1E1B2B, 0x34294F, 0xF4EEFF, 0xB6A9D6, 0xFF7EDB, false)),
     plain("SOLARIZED_DARK", "Solarized Dark", "Solarized", c(0x002B36, 0x073642, 0x0D3D49, 0xEEE8D5, 0x93A1A1, 0x268BD2, false)),
     plain("SOLARIZED_LIGHT", "Solarized Light", "Solarized", c(0xFDF6E3, 0xEEE8D5, 0xE7E0C9, 0x073642, 0x586E75, 0x268BD2, true)),
     ThemePreset {
@@ -98,6 +114,34 @@ pub const PRESETS: &[ThemePreset] = &[
         family: "Glow",
         colours: c(0x0A0A0A, 0x0F0F0F, 0x141414, 0xF7F7F7, 0xA7A7A7, 0xFFFFFF, false),
         glow: Some(Glow { colour: 0x8C8C8C, follows_artwork: false, placement: GlowPlacement::Top, strength: 0.1 }),
+    },
+    ThemePreset {
+        key: "AURORA",
+        name: "Aurora",
+        family: "Glow",
+        colours: c(0x080B0B, 0x0E1212, 0x151A1A, 0xF2F7F6, 0xA3ADAB, 0x5FE0B7, false),
+        glow: Some(Glow { colour: 0x1E7A63, follows_artwork: false, placement: GlowPlacement::Top, strength: 0.2 }),
+    },
+    ThemePreset {
+        key: "EMBER",
+        name: "Ember",
+        family: "Glow",
+        colours: c(0x0B0908, 0x120F0D, 0x1B1613, 0xF7F2EE, 0xADA39C, 0xFF9A52, false),
+        glow: Some(Glow { colour: 0xB4480A, follows_artwork: false, placement: GlowPlacement::Artwork, strength: 0.24 }),
+    },
+    ThemePreset {
+        key: "LAGOON",
+        name: "Lagoon",
+        family: "Glow",
+        colours: c(0x070A0C, 0x0D1114, 0x141A1F, 0xF1F6F9, 0xA1ABB3, 0x57C7E8, false),
+        glow: Some(Glow { colour: 0x17607A, follows_artwork: false, placement: GlowPlacement::Top, strength: 0.22 }),
+    },
+    ThemePreset {
+        key: "NEBULA",
+        name: "Nebula",
+        family: "Glow",
+        colours: c(0x0A080D, 0x110E16, 0x19151F, 0xF5F1FA, 0xA9A1B5, 0xD29BFF, false),
+        glow: Some(Glow { colour: 0x6A32A8, follows_artwork: false, placement: GlowPlacement::Artwork, strength: 0.3 }),
     },
     // The Windows themes' colours. Their bevels and title bars are the Compose desktop's skins, not drawn here.
     plain("WINDOWS_98", "98", "Windows", c(0xC0C0C0, 0xB4B4B4, 0xFFFFFF, 0x000000, 0x3A3A3A, 0x000080, true)),
@@ -446,11 +490,12 @@ fn apply_visuals(ctx: &egui::Context, palette: &Palette, skin: Skin) {
 
 /// The fonts: the typeface chosen -- the system's own, a serif or a monospace -- with fallbacks for the
 /// scripts song titles come in.
-pub fn install_fonts(ctx: &egui::Context, choice: FontChoice) {
+pub fn install_fonts(ctx: &egui::Context, choice: FontChoice, lyrics: Option<FontChoice>) {
     use egui::{FontData, FontDefinitions, FontFamily};
     use std::sync::Arc;
     let mut fonts = FontDefinitions::default();
-    let chosen: &[(&str, &str)] = match (choice, cfg!(windows), cfg!(target_os = "macos")) {
+    fn files(choice: FontChoice) -> &'static [(&'static str, &'static str)] {
+    match (choice, cfg!(windows), cfg!(target_os = "macos")) {
         // Cambria rather than Georgia: Georgia Bold's tall letters bleed in egui's glyph atlas at large sizes.
         (FontChoice::Serif, true, _) => &[
             ("ui", r"C:\Windows\Fonts\cambria.ttc"),
@@ -472,7 +517,9 @@ pub fn install_fonts(ctx: &egui::Context, choice: FontChoice) {
             ("bold", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"),
         ],
         _ => &[],
-    };
+    }
+    }
+    let chosen = files(choice);
     let system: &[(&str, &str)] = if cfg!(windows) {
         &[
             ("ui", r"C:\Windows\Fonts\segoeui.ttf"),
@@ -525,12 +572,34 @@ pub fn install_fonts(ctx: &egui::Context, choice: FontChoice) {
     if loaded.contains(&"bold") {
         bold_chain.insert(0, "bold".into());
     }
+    // The lyrics' own typeface, bold where it has one, and whatever the rest is in where it cannot be read.
+    let mut lyrics_chain = bold_chain.clone();
+    if let Some(wanted) = lyrics.filter(|l| *l != choice) {
+        let mut chain = match wanted {
+            FontChoice::Default => system,
+            other => files(other),
+        }
+        .iter()
+        .filter(|(name, _)| *name == "ui" || *name == "bold")
+        .collect::<Vec<_>>();
+        chain.sort_by_key(|(name, _)| *name != "bold");
+        if let Some(bytes) = chain.iter().find_map(|(_, path)| std::fs::read(path).ok()) {
+            fonts.font_data.insert("lyrics".into(), Arc::new(FontData::from_owned(bytes)));
+            lyrics_chain.insert(0, "lyrics".into());
+        }
+    }
+    fonts.families.insert(FontFamily::Name("lyrics".into()), lyrics_chain);
     fonts.families.insert(FontFamily::Name("bold".into()), bold_chain);
     ctx.set_fonts(fonts);
 }
 
 pub fn bold(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Name("bold".into()))
+}
+
+/// The lyrics' typeface, which may be one of their own.
+pub fn lyric(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("lyrics".into()))
 }
 
 pub fn regular(size: f32) -> egui::FontId {

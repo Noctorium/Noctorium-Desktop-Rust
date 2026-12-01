@@ -21,6 +21,7 @@ pub mod gui;
 pub mod hlsrelay;
 pub mod instance;
 pub mod looks;
+pub mod morelooks;
 pub mod lyrics;
 pub mod marks;
 pub mod matching;

@@ -506,6 +506,12 @@ const INDEX: &[Entry] = &[
     e(P::Profile, "Profile name", Some("Profile name"), "The name this computer's Noctorium goes by.", "name profile greeting"),
     e(P::Profile, "History", Some("History"), "Keeping a history of what you play, and clearing it.", "history recently played clear forget keep"),
     e(P::Profile, "Bring over from Noctorium", Some("Bring over from Noctorium"), "The playlists, pinned songs and history of the Kotlin desktop on this computer.", "import kotlin library data folder migrate"),
+    e(P::Theme, "Looks", Some("Looks"), "The theme, bars, seek bar, font, volume and lyrics together, in one click; and your own, kept and sent.", "presets whole look minimal retro cosy cinema export import undo"),
+    e(P::Theme, "Day and night", Some("Day and night"), "A theme for the day and another for the night: with the system, or by the clock.", "automatic theme follow system auto schedule sunset"),
+    e(P::Theme, "Your themes", Some("Your themes"), "Keep themes of your own by name, and send one as a short code.", "custom themes share theme code paste save"),
+    e(P::Theme, "Background picture", Some("Background picture"), "Your own picture behind the pages, with blur and darkness.", "wallpaper image photo backdrop"),
+    e(P::PlayerBar, "Volume look", Some("Volume"), "The volume's shape, its own theme such as liquid glass, and how it opens.", "volume pop-out popup dial knob fader liquid glass neon studio terminal paper hover inline scroll wheel"),
+    e(P::PlayerBar, "Like icon and button shape", Some("Buttons"), "A heart, a star or a thumb; round, square or plain buttons; and their order.", "heart star thumb favourite favorite round square flat reorder arrange"),
     e(P::Theme, "Theme", Some("Theme"), "Noctorium's own palettes, the Glow themes' lit black, your editor's and terminal's favourites, and Windows 98 and XP.", "dark mode light mode night dusk day colour scheme color scheme colours colors palette skin appearance catppuccin dracula nord gruvbox tokyo night rose pine solarized windows 98 xp retro glow afterglow cinder velvet smoke crimson"),
     e(P::Theme, "Accent", Some("Accent"), "The colour buttons, sliders and highlights are drawn in: the theme's own, a named one, your own, or the cover's.", "accent colour color highlight tint match the artwork cover colours"),
     e(P::Theme, "Your own colours", Some("Your own colours"), "Six colours of your own, for a theme of your own.", "custom theme custom colors hex make my own theme"),
@@ -520,17 +526,17 @@ const INDEX: &[Entry] = &[
     e(P::PlayerBar, "Player bar position", Some("Player bar"), "Along the foot of the window, or the top.", "top bottom move the player bar"),
     e(P::PlayerBar, "Buttons on the player bar", Some("Player bar"), "Which of shuffle, repeat, like, lyrics, the queue, the sleep timer, volume and more it carries.", "hide buttons show buttons player buttons stop shuffle repeat like"),
     e(P::PlayerBar, "Show the clock", Some("Player bar"), "The time in the Taskbar layout's tray.", "clock time tray clock"),
-    e(P::PlayerBar, "Seek bar style", Some("Seek bar"), "Material, Minimal, Wave, Segments, Capsule, Classic, Bars, Beads, Neon, Ruler, Slider and more.", "progress bar scrubber slider wave waveform timeline"),
+    e(P::PlayerBar, "Seek bar style", Some("Seek bar"), "Material, Minimal, Wave, Segments, Capsule, Classic, Bars, Beads, Neon, Ruler, Slider, Gradient, Dotted, Thick, Cassette and more.", "progress bar scrubber slider wave waveform timeline"),
     e(P::PlayerBar, "Right-hand figure", Some("Seek bar"), "The time on the right of the seek bar: the song's length, or the time left.", "time remaining time left duration countdown elapsed"),
     e(P::NowPlaying, "Now playing layout", Some("Now playing"), "Side by side, stage, focus, banner, sing along, full cover, split, cover flow, turntable, big type, playlist.", "now playing layout arrangement turntable vinyl poster immersive sing along karaoke full screen player"),
     e(P::NowPlaying, "Cover", Some("Now playing"), "How the cover is drawn: square, rounded, round, or as a record.", "album art artwork cover art record vinyl cover size"),
     e(P::NowPlaying, "Backdrop", Some("Now playing"), "What is behind the now playing screen: a wash of the cover's colours, the cover itself, or plain.", "background wallpaper blur ambient wash"),
     e(P::NowPlaying, "Panel", Some("Now playing"), "How wide the panel beside the cover is, and whether it opens on Up next or the lyrics.", "panel width up next lyrics tab default tab sidebar width"),
     e(P::NowPlaying, "Under the cover", Some("Now playing"), "The line being sung or the album, and a button to follow the artist.", "lyric line current lyric album name follow artist subscribe"),
-    e(P::NowPlaying, "Visualiser", Some("Visualiser and playlist layout"), "Bars or a level meter drawn from the sound itself.", "visualizer spectrum analyser analyzer audio bars vu meter level meter sound bars"),
+    e(P::NowPlaying, "Visualiser", Some("Visualiser and playlist layout"), "Bars, a wave, a mirror, dots, a ring or a level meter drawn from the sound itself.", "visualizer spectrum analyser analyzer audio bars vu meter level meter sound bars"),
     e(P::NowPlaying, "Playlist layout columns", Some("Visualiser and playlist layout"), "Which columns the Playlist layout's table has, and its status bar.", "queue columns table columns playlist columns status bar codec bitrate"),
-    e(P::NowPlaying, "Lyrics look", Some("Lyrics"), "How big the lyrics are, how they are aligned, and whether the other lines dim.", "lyrics size lyric font size alignment centre center left dim fade karaoke"),
-    e(P::Browsing, "Home layout", Some("Home layout"), "How Home is laid out: Classic, with more layouts to come.", "home layout home style home design layouts home page look"),
+    e(P::NowPlaying, "Lyrics look", Some("Lyrics"), "How big the lyrics are, their typeface and spacing, how they are aligned, and how the line being sung stands out.", "lyrics font spacing highlight light pill lyrics size lyric font size alignment centre center left dim fade karaoke"),
+    e(P::Browsing, "Home layout", Some("Home layout"), "How Home is laid out: rows of cards, short lists or big tiles.", "compact list big tiles home layout home style home design layouts home page look"),
     e(P::Browsing, "Card size", Some("Browsing"), "How big the covers on Home and in the library are.", "tile size thumbnail size grid size covers"),
     e(P::Browsing, "Service badges", Some("Browsing"), "Whether a cover carries the mark of the service it comes from.", "badges icons on covers logos"),
     e(P::Browsing, "Play and menu buttons", Some("Browsing"), "Whether a card's buttons are always there or only when pointed at.", "hover buttons card buttons"),
@@ -945,6 +951,7 @@ fn profile(ui: &mut Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<Action
 fn theme_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     use crate::looks::{parse_hex, to_hex, Accent};
     let palette = app.palette;
+    looks_group(ui, app, actions);
     group(ui, app, "Theme", Some("Noctorium's own, and palettes from editors and terminals. Afterglow's light takes the colour of the cover playing."), |ui| {
         // Families of one -- Nord, Dracula and the rest -- share a row rather than each taking one.
         let family_of = |preset: &theme::ThemePreset| match preset.family {
@@ -970,6 +977,65 @@ fn theme_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
                 }
             });
             ui.add_space(6.0);
+        }
+    });
+    group(ui, app, "Day and night", Some("A theme for the day and another for the night: with the system, or by the clock."), |ui| {
+        with_looks(app, actions, |looks| {
+            use crate::morelooks::ThemeMode;
+            let d = &mut looks.day_and_night;
+            let mut changed = choices(ui, &palette, "When each is on", &mut d.mode);
+            if d.mode != ThemeMode::One {
+                for (label, key) in [("By day", &mut d.day), ("By night", &mut d.night)] {
+                    changed |= labelled(ui, &palette, label, |ui| {
+                        let now = if key.as_str() == theme::CUSTOM { "Your own" } else { theme::preset(key).name };
+                        let mut changed = false;
+                        egui::ComboBox::from_id_salt(label).selected_text(now).width(180.0).show_ui(ui, |ui| {
+                            for preset in PRESETS.iter().filter(|p| !theme::hidden(p.key)) {
+                                changed |= ui.selectable_value(key, preset.key.to_string(), format!("{} · {}", preset.name, preset.family)).changed();
+                            }
+                            changed |= ui.selectable_value(key, theme::CUSTOM.to_string(), "Your own").changed();
+                        });
+                        changed
+                    });
+                }
+            }
+            if d.mode == ThemeMode::Clock {
+                for (label, minute) in [("Day starts", &mut d.day_starts), ("Night starts", &mut d.night_starts)] {
+                    changed |= labelled(ui, &palette, label, |ui| {
+                        let mut quarter = *minute / 15;
+                        let slider = egui::Slider::new(&mut quarter, 0..=95).custom_formatter(|q, _| format!("{:02}:{:02}", q as u32 / 4, q as u32 % 4 * 15));
+                        let moved = ui.add(slider).changed();
+                        if moved {
+                            *minute = quarter * 15;
+                        }
+                        moved
+                    });
+                }
+            }
+            changed
+        });
+    });
+    own_themes(ui, app, actions);
+    group(ui, app, "Background picture", Some("Your own picture behind the pages: paste where it is on this computer. It is copied into Noctorium's folder and goes nowhere else."), |ui| {
+        let id = ui.id().with("page-picture-path");
+        let mut path: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        let has = !app.settings.looks.page_picture.is_empty();
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut path).hint_text("Path to a PNG, JPEG or WebP").desired_width(320.0));
+            if primary(ui, &palette, if has { "Change picture" } else { "Add a picture" }).clicked() && !path.trim().is_empty() {
+                actions.push(Action::SetPagePicture(std::mem::take(&mut path)));
+            }
+            if has && ui.button("Remove").clicked() {
+                actions.push(Action::SetPagePicture(String::new()));
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, path));
+        if has {
+            with_looks(app, actions, |looks| {
+                let mut changed = labelled(ui, &palette, "Blur", |ui| ui.add(egui::Slider::new(&mut looks.page_blur, 0..=40)).changed());
+                changed |= labelled(ui, &palette, "Darkness", |ui| ui.add(egui::Slider::new(&mut looks.page_dim, 40..=95).suffix("%")).changed());
+                changed
+            });
         }
     });
     group(ui, app, "Accent", Some("The colour buttons, sliders and highlights are drawn in: the theme's own, one of Noctorium's, the cover's, or your own."), |ui| {
@@ -1058,12 +1124,177 @@ fn theme_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
                     changed = true;
                 }
                 if secondary(ui, &palette, "Reset every look").on_hover_text("Every setting under Look back as it came").clicked() {
-                    also = Some(Action::SetLooks(Box::default()));
+                    // What the listener made is not how it came: their own themes and looks stay.
+                    also = Some(Action::SetLooks(Box::new(crate::looks::Looks { saved_themes: looks.saved_themes.clone(), saved_looks: looks.saved_looks.clone(), ..Default::default() })));
                 }
             });
             changed
         });
         actions.extend(also);
+    });
+}
+
+/// Whole looks: those that come with Noctorium and the listener's own, each put on in one click.
+fn looks_group(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
+    use crate::morelooks as more;
+    let palette = app.palette;
+    group(ui, app, "Looks", Some("The theme, bars, seek bar, font, volume and lyrics together, in one click. Nothing about who is listening is in one."), |ui| {
+        let mut settings = app.settings.clone();
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            for (look, own) in more::built_in().into_iter().map(|l| (l, false)).chain(app.settings.looks.saved_looks.iter().cloned().map(|l| (l, true))) {
+                let name = more::look_name(&look);
+                let colours = more::look_colours(&look);
+                let (fill, ink) = colours.map_or((palette.raised, palette.text), |c| (theme::rgb(c.background), theme::rgb(c.text)));
+                let edge = colours.map_or(palette.line, |c| theme::rgb(c.accent));
+                let button = egui::Button::new(RichText::new(&name).font(theme::bold(14.0)).color(ink)).fill(fill).stroke(Stroke::new(1.5_f32, edge)).min_size(vec2(110.0, 38.0));
+                if ui.add(button).clicked() {
+                    more::wear(&mut settings, &look);
+                    changed = true;
+                }
+                if own {
+                    if ui.small_button("Copy").on_hover_text("The look as text, to save as a file or send to somebody").clicked() {
+                        ui.ctx().copy_text(more::write_look(&look));
+                    }
+                    if ui.small_button("✕").on_hover_text(format!("Forget {name}")).clicked() {
+                        settings.looks.saved_looks.retain(|l| more::look_name(l) != name);
+                        changed = true;
+                    }
+                }
+            }
+        });
+        ui.add_space(6.0);
+        if app.settings.looks.look_before.is_some() && secondary(ui, &palette, "Undo the last look").clicked() {
+            more::undo(&mut settings);
+            changed = true;
+        }
+        let id = ui.id().with("look-name");
+        let mut name: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut name).hint_text("Keep how it looks now as…").char_limit(24).desired_width(220.0));
+            if ui.add_enabled(!name.trim().is_empty(), egui::Button::new("Keep")).clicked() {
+                let look = more::as_look(&app.settings, &std::mem::take(&mut name));
+                more::keep(&mut settings.looks.saved_looks, look, 30, more::look_name);
+                changed = true;
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, name));
+        // Pasted, or the path of a file: there is no picker here, as everywhere else in this player.
+        let id = ui.id().with("look-file");
+        let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut text).hint_text("Path to a look's file, or the look itself").desired_width(320.0));
+            if ui.add_enabled(!text.trim().is_empty(), egui::Button::new("Import")).clicked() {
+                let path = text.trim().trim_matches('"').to_string();
+                let small = |p: &str| std::fs::metadata(p).is_ok_and(|m| m.len() <= 64 * 1024);
+                let read = more::read_look(&text).or_else(|| small(&path).then(|| std::fs::read_to_string(&path).ok()).flatten().and_then(|t| more::read_look(&t)));
+                match read {
+                    Some(look) => {
+                        more::keep(&mut settings.looks.saved_looks, look, 30, more::look_name);
+                        changed = true;
+                        text.clear();
+                    }
+                    None => text = "That is not a Noctorium look".into(),
+                }
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, text));
+        if changed {
+            actions.push(Action::SetSettings(Box::new(settings)));
+        }
+    });
+}
+
+/// The listener's own themes, kept by name and sent as a code.
+fn own_themes(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
+    use crate::looks::{to_hex, CustomTheme};
+    use crate::morelooks as more;
+    let palette = app.palette;
+    group(ui, app, "Your themes", Some("Keep themes of your own by name, and send one to somebody as a short code."), |ui| {
+        let mut settings = app.settings.clone();
+        let mut changed = false;
+        let put_on = |settings: &mut crate::store::Settings, colours: CustomTheme| {
+            settings.looks.custom_theme = colours;
+            settings.theme = theme::CUSTOM.into();
+            if settings.looks.accent != crate::looks::Accent::Artwork {
+                settings.looks.accent = crate::looks::Accent::Theme;
+            }
+            settings.looks.day_and_night.picked(theme::CUSTOM, more::minute_of_day(), app.system_dark);
+        };
+        for saved in &app.settings.looks.saved_themes {
+            ui.horizontal(|ui| {
+                let c = saved.colours.colours();
+                let button = egui::Button::new(RichText::new(&saved.name).font(theme::bold(13.5)).color(theme::rgb(c.text)))
+                    .fill(theme::rgb(c.background))
+                    .stroke(Stroke::new(1.5_f32, theme::rgb(c.accent)))
+                    .min_size(vec2(150.0, 30.0));
+                if ui.add(button).on_hover_text("Use it").clicked() {
+                    put_on(&mut settings, saved.colours.clone());
+                    changed = true;
+                }
+                if ui.button("Copy code").clicked() {
+                    ui.ctx().copy_text(more::write_theme_code(&saved.name, &saved.colours));
+                }
+                if ui.button("Forget").clicked() {
+                    settings.looks.saved_themes.retain(|t| t.name != saved.name);
+                    changed = true;
+                }
+            });
+        }
+        let id = ui.id().with("theme-name");
+        let mut name: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut name).hint_text("Keep the theme in use as…").char_limit(24).desired_width(220.0));
+            if ui.add_enabled(!name.trim().is_empty(), egui::Button::new("Keep")).clicked() {
+                let c = theme::colours_of(&app.settings.theme, &app.settings.looks);
+                let colours = CustomTheme {
+                    background: to_hex(c.background),
+                    panel: to_hex(c.panel),
+                    card: to_hex(c.card),
+                    text: to_hex(c.text),
+                    subtext: to_hex(c.subtext),
+                    accent: to_hex(c.accent),
+                    light: c.light,
+                };
+                more::keep(&mut settings.looks.saved_themes, more::SavedTheme { name: more::clean_name(&std::mem::take(&mut name)), colours }, 40, |t| t.name.clone());
+                changed = true;
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, name));
+        let id = ui.id().with("theme-code");
+        let mut code: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        let read = more::read_theme_code(&code);
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut code).hint_text("Paste a theme code, NOCT1-…").desired_width(320.0));
+            if let Some(theme) = &read {
+                let c = theme.colours.colours();
+                let shown = egui::Button::new(RichText::new(&theme.name).color(theme::rgb(c.text))).fill(theme::rgb(c.background)).stroke(Stroke::new(1.5_f32, theme::rgb(c.accent)));
+                ui.add(shown.sense(Sense::hover()));
+            }
+            if ui.add_enabled(read.is_some(), egui::Button::new("Use it")).clicked() {
+                if let Some(theme) = read.clone() {
+                    put_on(&mut settings, theme.colours.clone());
+                    more::keep(&mut settings.looks.saved_themes, theme, 40, |t| t.name.clone());
+                    changed = true;
+                    code.clear();
+                }
+            }
+        });
+        match &read {
+            None if !code.trim().is_empty() => {
+                ui.label(RichText::new("That is not a whole theme code. One starts with NOCT1-").color(palette.error));
+            }
+            Some(theme) => {
+                for line in more::hard_to_read(&theme.colours.colours()) {
+                    ui.label(RichText::new(line).color(palette.error));
+                }
+            }
+            _ => {}
+        }
+        ui.data_mut(|d| d.insert_temp(id, code));
+        if changed {
+            actions.push(Action::SetSettings(Box::new(settings)));
+        }
     });
 }
 
@@ -1088,6 +1319,43 @@ fn player_bar(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
                 ticks(ui, &mut looks.player_buttons, &crate::looks::PlayerButton::ALL, |b| b.label(), false)
             });
             changed |= labelled(ui, &palette, "Clock", |ui| ui.checkbox(&mut looks.taskbar_clock, "The time in the Taskbar layout's tray").changed());
+            changed
+        });
+    });
+    group(ui, app, "Volume", Some("The volume's shape, its own theme, and whether it is a slider beside the speaker or a pop-out over it."), |ui| {
+        with_looks(app, actions, |looks| {
+            super::volume::settings(ui, app, &mut looks.volume, |ui, label, add| labelled(ui, &palette, label, add))
+        });
+    });
+    group(ui, app, "Buttons", Some("The like icon, the shape behind the buttons, and the order of the bar's tools."), |ui| {
+        with_looks(app, actions, |looks| {
+            let mut changed = choices(ui, &palette, "Like icon", &mut looks.like_icon);
+            changed |= choices(ui, &palette, "Button shape", &mut looks.button_shape);
+            changed |= labelled(ui, &palette, "Order", |ui| {
+                let mut order = crate::morelooks::in_order(&super::player::TOOLS, &looks.button_order);
+                let mut swap = None;
+                for (i, button) in order.iter().enumerate() {
+                    if ui.add_enabled(i > 0, egui::Button::new("◀").small()).on_hover_text(format!("{} earlier", button.label())).clicked() {
+                        swap = Some((i - 1, i));
+                    }
+                    ui.label(button.label());
+                    if ui.add_enabled(i + 1 < order.len(), egui::Button::new("▶").small()).on_hover_text(format!("{} later", button.label())).clicked() {
+                        swap = Some((i, i + 1));
+                    }
+                    ui.add_space(8.0);
+                }
+                let mut changed = false;
+                if let Some((a, b)) = swap {
+                    order.swap(a, b);
+                    looks.button_order = order;
+                    changed = true;
+                }
+                if !looks.button_order.is_empty() && ui.button("As they were").clicked() {
+                    looks.button_order.clear();
+                    changed = true;
+                }
+                changed
+            });
             changed
         });
     });
@@ -1151,6 +1419,16 @@ fn now_playing(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
         with_looks(app, actions, |looks| {
             let mut changed = choices(ui, &palette, "Size", &mut looks.lyrics_size);
             changed |= choices(ui, &palette, "Alignment", &mut looks.lyrics_alignment);
+            changed |= labelled(ui, &palette, "Typeface", |ui| {
+                let mut changed = ui.selectable_value(&mut looks.lyrics_font, None, "Like the rest").changed();
+                for &font in crate::looks::FontChoice::ALL {
+                    changed |= ui.selectable_value(&mut looks.lyrics_font, Some(font), font.label()).changed();
+                }
+                changed
+            });
+            changed |= choices(ui, &palette, "Line spacing", &mut looks.lyrics_spacing);
+            changed |= choices(ui, &palette, "The line being sung", &mut looks.lyrics_highlight);
+            changed |= labelled(ui, &palette, "Its light", |ui| ui.checkbox(&mut looks.lyrics_glow, "A soft light round the line being sung").changed());
             changed |= labelled(ui, &palette, "The other lines", |ui| ui.checkbox(&mut looks.dim_lyrics, "Dim the lines not being sung").changed());
             changed
         });
@@ -1160,7 +1438,7 @@ fn now_playing(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
 fn browsing(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     use crate::bangs::SearchMode;
     let palette = app.palette;
-    group(ui, app, "Home layout", Some("How Home is laid out. More layouts are on their way."), |ui| {
+    group(ui, app, "Home layout", Some("How Home is laid out: rows of cards, short lists or big tiles."), |ui| {
         with_looks(app, actions, |looks| choices(ui, &palette, "Layout", &mut looks.home_layout));
     });
     group(ui, app, "Browsing", Some("Cards, the badges on them and their buttons."), |ui| {

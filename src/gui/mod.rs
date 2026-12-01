@@ -6,6 +6,7 @@
 //! Nothing waits on the network or on a program on the thread that draws.
 
 mod capture;
+mod drawing;
 pub mod host;
 mod icons;
 mod pages;
@@ -15,6 +16,7 @@ mod settings;
 mod stats;
 mod shadow;
 pub mod slint_ui;
+mod volume;
 mod widgets;
 
 use crate::bangs::{self, SearchMode};
@@ -81,8 +83,8 @@ fn open_window(
             egui_extras::install_image_loaders(&cc.egui_ctx);
             let mut app = App::new(std::sync::Arc::new(host::EguiHost(cc.egui_ctx.clone())), places);
             // Before the first frame, which already writes in bold.
-            theme::install_fonts(&cc.egui_ctx, app.settings.looks.font);
-            app.applied_font = Some(app.settings.looks.font);
+            theme::install_fonts(&cc.egui_ctx, app.settings.looks.font, app.settings.looks.lyrics_font);
+            app.applied_font = Some((app.settings.looks.font, app.settings.looks.lyrics_font));
             if in_tray {
                 cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                 app.window_minimised = true;
@@ -274,6 +276,8 @@ pub enum Action {
     DisconnectScrobbler(crate::scrobble::Site),
     QuickSearchAll(String),
     SetLooks(Box<crate::looks::Looks>),
+    /// The picture at this path behind the pages; empty for none.
+    SetPagePicture(String),
     /// Every plain setting at once, from Settings: saved, with whatever changing it needs done.
     SetSettings(Box<Settings>),
     /// A song picked on Home or from a search: a radio from it, or the rest of its shelf, as Settings say.
@@ -739,7 +743,7 @@ pub struct App {
     pub palette: Palette,
     /// The palette, corners and skin egui was last dressed in, and the typeface; done again when they change.
     applied_look: Option<(Palette, crate::looks::CornerStyle, theme::Skin)>,
-    applied_font: Option<crate::looks::FontChoice>,
+    applied_font: Option<(crate::looks::FontChoice, Option<crate::looks::FontChoice>)>,
     applied_text_size: Option<f32>,
     applied_animations: Option<bool>,
     /// What was played here, newest first, for the profile.
@@ -818,6 +822,10 @@ pub struct App {
     shadow_takeover: Option<Instant>,
     /// The Shadow theme's picture: the path it was loaded from, and the texture, None if unreadable.
     shadow_picture: Option<(String, Option<egui::TextureHandle>)>,
+    /// The listener's own picture behind the pages, as it was last read: where it is, its blur, and it.
+    page_picture: Option<(String, u32, Option<egui::TextureHandle>)>,
+    /// Whether the system is dark, where it says.
+    system_dark: Option<bool>,
     told_about_tray: bool,
     pub startup_mode: crate::startup::Mode,
     pub downloads: crate::downloads::Store,
@@ -1076,6 +1084,8 @@ impl App {
             quitting: false,
             shadow_takeover: None,
             shadow_picture: None,
+            page_picture: None,
+            system_dark: None,
             told_about_tray: false,
             startup_mode: crate::startup::Mode::Off,
             downloads: crate::downloads::Store::open(&places_for_downloads),
@@ -3813,6 +3823,7 @@ impl App {
             }
             Action::SetTheme(key) => {
                 self.settings.theme = key.to_string();
+                self.settings.looks.day_and_night.picked(key, crate::morelooks::minute_of_day(), self.system_dark);
                 self.save_settings();
                 if let Some(url) = self.queue.current().and_then(|t| t.artwork_url.clone()) {
                     self.fetch_artwork_colour(url);
@@ -4088,6 +4099,20 @@ impl App {
                     }
                 }
                 self.shadow_picture = None;
+                self.save_settings();
+            }
+            Action::SetPagePicture(path) => {
+                let Some(folder) = self.places.root.clone() else { return };
+                if path.trim().is_empty() {
+                    drawing::forget_picture(&folder);
+                    self.settings.looks.page_picture.clear();
+                } else {
+                    match drawing::keep_picture(std::path::Path::new(path.trim().trim_matches('"')), &folder) {
+                        Ok(kept) => self.settings.looks.page_picture = kept.to_string_lossy().into_owned(),
+                        Err(why) => return self.toast(&why, true),
+                    }
+                }
+                self.page_picture = None;
                 self.save_settings();
             }
             Action::HideCloseMatch(key) => {
@@ -5090,6 +5115,15 @@ impl App {
             self.checking_update = true;
             self.spawn(|| Event::Update(crate::update::check()));
         }
+        // The day and the night turn by themselves.
+        let due = self.settings.looks.day_and_night.due(crate::morelooks::minute_of_day(), self.system_dark);
+        if let Some(due) = due.filter(|d| *d != self.settings.theme).map(str::to_string) {
+            self.settings.theme = due;
+            self.save_settings();
+            if let Some(url) = self.queue.current().and_then(|t| t.artwork_url.clone()) {
+                self.fetch_artwork_colour(url);
+            }
+        }
         // Worked out every frame: the accent may follow the cover.
         let artwork = self.artwork_colour();
         self.palette = theme::palette_for(&self.settings.theme, &self.settings.looks, artwork);
@@ -5187,6 +5221,7 @@ impl eframe::App for App {
             std::sync::atomic::Ordering::Relaxed,
         );
         icons::set_icon_set(self.settings.looks.icons);
+        icons::set_buttons(self.settings.looks.like_icon, self.settings.looks.button_shape);
         widgets::set_browsing(&self.settings.looks);
         let text_size = self.settings.looks.text_size.scale();
         if self.applied_text_size != Some(text_size) {
@@ -5198,10 +5233,12 @@ impl eframe::App for App {
             ctx.all_styles_mut(|style| style.animation_time = if animations { 1.0 / 12.0 } else { 0.0 });
             self.applied_animations = Some(animations);
         }
-        if self.applied_font != Some(self.settings.looks.font) {
-            theme::install_fonts(ctx, self.settings.looks.font);
-            self.applied_font = Some(self.settings.looks.font);
+        let fonts = (self.settings.looks.font, self.settings.looks.lyrics_font);
+        if self.applied_font != Some(fonts) {
+            theme::install_fonts(ctx, fonts.0, fonts.1);
+            self.applied_font = Some(fonts);
         }
+        self.system_dark = ctx.system_theme().map(|t| t == egui::Theme::Dark);
         // The light eases from one cover's colour to the next rather than jumping.
         let target = self.glow_target();
         self.glow_colour = match (self.glow_colour, target) {
@@ -5222,6 +5259,15 @@ impl eframe::App for App {
         }
         let mut inputs = std::mem::take(&mut self.inputs);
         widgets::paint_background(ctx, &self.palette, self.glow_colour.zip(target.map(|(_, g)| g)));
+        let (wanted, blur) = (&self.settings.looks.page_picture, self.settings.looks.page_blur.min(40));
+        if !wanted.is_empty() {
+            if self.page_picture.as_ref().is_none_or(|(path, at, _)| path != wanted || *at != blur) {
+                self.page_picture = Some((wanted.clone(), blur, drawing::load_picture(ctx, wanted, blur)));
+            }
+            if let Some((_, _, Some(picture))) = &self.page_picture {
+                drawing::paint_picture(ctx, picture, self.palette.page, self.settings.looks.page_dim);
+            }
+        }
         if self.settings.theme == shadow::KEY {
             let wanted = &self.settings.looks.shadow_picture;
             if self.shadow_picture.as_ref().is_none_or(|(path, _)| path != wanted) {

@@ -103,11 +103,11 @@ impl Capture {
         }
         if !self.acted || app_page_differs(app, &step) {
             println!("Step {}: {step}", self.next + 1);
-            open(&step, app, actions);
+            open(&step, app, ctx, actions);
             self.acted = true;
         }
         let radio_step = matches!(step.as_str(), "radio" | "music" | "ctrlf" | "playstation") || step.starts_with("country:") || step.starts_with("menu:");
-        if radio_step || step.starts_with("theme:") || step.starts_with("looks:") || step == "play" || step == "lyrics" || step == "diagnose" || step == "edit" {
+        if radio_step || step.starts_with("theme:") || step.starts_with("looks:") || step.starts_with("wear:") || step.starts_with("volume:") || step.starts_with("picture:") || step == "play" || step == "lyrics" || step == "diagnose" || step == "edit" {
             // Nothing to picture; the theme is for the pages after it.
             if self.started.elapsed() > Duration::from_millis(300) {
                 self.next += 1;
@@ -140,7 +140,7 @@ fn app_page_differs(app: &App, step: &str) -> bool {
     }
 }
 
-fn open(step: &str, app: &App, actions: &mut Vec<Action>) {
+fn open(step: &str, app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
     if let Some(words) = step.strip_prefix("search:") {
         // Nothing typed searches nothing for music: the page as it opens.
         if words.trim().is_empty() && app.search_kind == super::SearchKind::Music {
@@ -245,6 +245,35 @@ fn open(step: &str, app: &App, actions: &mut Vec<Action>) {
     }
     if let Some(words) = step.strip_prefix("settings:") {
         actions.push(Action::CaptureSettingsQuery(words.to_string()));
+        return;
+    }
+    // `wear:Neon` puts on a look that comes with Noctorium, and `wear:` takes it off.
+    if let Some(name) = step.strip_prefix("wear:") {
+        let mut settings = app.settings.clone();
+        match crate::morelooks::built_in().iter().find(|l| crate::morelooks::look_name(l) == name) {
+            Some(look) => crate::morelooks::wear(&mut settings, look),
+            None => crate::morelooks::undo(&mut settings),
+        }
+        actions.push(Action::SetSettings(Box::new(settings)));
+        return;
+    }
+    // `volume:DIAL|NEON|CLICK` is the volume's look, its pop-out held open in the pictures after it.
+    if let Some(look) = step.strip_prefix("volume:") {
+        let mut looks = app.settings.looks.clone();
+        let parts: Vec<&str> = look.split('|').collect();
+        if let [shape, style, opens] = parts[..] {
+            let value = serde_json::json!({ "shape": shape, "style": style, "opens": opens, "quickLevels": true });
+            match serde_json::from_value(value) {
+                Ok(volume) => looks.volume = volume,
+                Err(why) => println!("  volume: {why}"),
+            }
+        }
+        actions.push(Action::SetLooks(Box::new(looks)));
+        ctx.data_mut(|d| d.insert_temp(super::volume::open_id(), !look.ends_with("INLINE")));
+        return;
+    }
+    if let Some(path) = step.strip_prefix("picture:") {
+        actions.push(Action::SetPagePicture(path.to_string()));
         return;
     }
     if let Some(pairs) = step.strip_prefix("looks:") {

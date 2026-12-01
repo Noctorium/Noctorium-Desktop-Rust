@@ -616,9 +616,8 @@ pub(super) fn strip(
     let palette = app.palette;
     heading(ui, &palette, title, subtitle);
     let badged = widgets::badged(widgets::services_in(tracks));
-    card_strip(ui, id, |ui| {
-        for (index, track) in tracks.iter().take(20).enumerate() {
-            let response = widgets::card_badged(ui, &palette, track.artwork_url.as_deref(), &track.title, &track.artist_line(), badged.then_some(track.provider));
+    let layout = app.settings.looks.home_layout;
+    let mut song = |index: usize, track: &Track, response: egui::Response| {
             if response.clicked() {
                 actions.push(Action::PlayPicked { tracks: tracks.to_vec(), index });
             }
@@ -641,8 +640,31 @@ pub(super) fn strip(
                     ui.close();
                 }
             });
-        }
-    });
+    };
+    let badge = |track: &Track| badged.then_some(track.provider);
+    if layout == crate::looks::HomeLayout::Compact {
+        let columns = ((ui.available_width() / 290.0) as usize).max(1);
+        let width = (ui.available_width() - 12.0 * (columns as f32 - 1.0)) / columns as f32;
+        ui.push_id(id, |ui| {
+            egui::Grid::new("compact").num_columns(columns).spacing(vec2(12.0, 2.0)).show(ui, |ui| {
+                for (index, track) in tracks.iter().take(12).enumerate() {
+                    let response = widgets::compact_card(ui, &palette, width.min(420.0), track.artwork_url.as_deref(), &track.title, &track.artist_line(), badge(track));
+                    song(index, track, response);
+                    if (index + 1) % columns == 0 {
+                        ui.end_row();
+                    }
+                }
+            });
+        });
+    } else {
+        let size = if layout == crate::looks::HomeLayout::Tiles { 270.0 } else { widgets::card_size() };
+        card_strip(ui, id, |ui| {
+            for (index, track) in tracks.iter().take(20).enumerate() {
+                let response = widgets::card_sized(ui, &palette, size, track.artwork_url.as_deref(), &track.title, &track.artist_line(), badge(track));
+                song(index, track, response);
+            }
+        });
+    }
     ui.add_space(10.0);
 }
 
@@ -2815,6 +2837,12 @@ fn visualiser(ui: &mut egui::Ui, app: &App, width: f32, analysis: Option<&crate:
         let target = bands.get(i).copied().unwrap_or(0.0);
         // Up at once, down gently, as a meter falls.
         *value = if target > *value { target } else { *value + (target - *value) * 0.18 };
+    }
+    let style = app.settings.looks.visualiser;
+    if style != crate::looks::VisualiserStyle::Bars {
+        super::drawing::visualiser(&painter, rect, style, &eased, palette.accent, palette.line);
+        ui.data_mut(|d| d.insert_temp(id, eased));
+        return;
     }
     for (i, value) in eased.iter().enumerate() {
         let height = (value * rect.height()).max(3.0);
