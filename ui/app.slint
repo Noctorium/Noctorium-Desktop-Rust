@@ -477,6 +477,14 @@ export component AppWindow inherits Window {
     property <length> menu-x;
     property <length> menu-y;
 
+    // Something has to hold the keyboard for a shortcut to arrive: from the start, and again when a page goes and takes
+    // with it the box that had it. Search puts the caret in its own box.
+    forward-focus: keys;
+    changed page => {
+        if (root.page != "search") {
+            keys.focus();
+        }
+    }
     keys := FocusScope {
         key-pressed(event) => {
             if (event.modifiers.control && (event.text == "f" || event.text == "F")) {
