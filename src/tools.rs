@@ -358,7 +358,12 @@ pub const YT_DLP_STALE_DAYS: i64 = 14;
 /// player's own fetched lately is left, however old its release: yt-dlp may not have had another since. One named by
 /// the environment was chosen outright.
 pub fn yt_dlp_is_stale(path: &Path, age: i64, places: &Places) -> bool {
-    if age <= YT_DLP_STALE_DAYS || std::env::var_os(Tool::YtDlp.environment()).is_some_and(|v| !v.is_empty()) {
+    std::env::var_os(Tool::YtDlp.environment()).is_none_or(|v| v.is_empty()) && is_old_copy(path, age, places)
+}
+
+/// Without the environment, which the tests share.
+fn is_old_copy(path: &Path, age: i64, places: &Places) -> bool {
+    if age <= YT_DLP_STALE_DAYS {
         return false;
     }
     let fetched = places.bin().filter(|bin| path.starts_with(bin)).and_then(|_| path.metadata().ok()?.modified().ok());
@@ -429,16 +434,16 @@ mod tests {
         let (own, other) = (dir.join("bin").join("yt-dlp"), dir.join("yt-dlp"));
         std::fs::write(&own, b"").unwrap();
         std::fs::write(&other, b"").unwrap();
-        assert!(yt_dlp_is_stale(&other, 150, &places), "found on PATH, months old");
-        assert!(!yt_dlp_is_stale(&other, 3, &places));
-        assert!(!yt_dlp_is_stale(&own, 150, &places), "just fetched, so there is no newer one");
+        assert!(is_old_copy(&other, 150, &places), "found on PATH, months old");
+        assert!(!is_old_copy(&other, 3, &places));
+        assert!(!is_old_copy(&own, 150, &places), "just fetched, so there is no newer one");
         std::fs::File::options()
             .write(true)
             .open(&own)
             .unwrap()
             .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(20 * 86_400))
             .unwrap();
-        assert!(yt_dlp_is_stale(&own, 150, &places));
+        assert!(is_old_copy(&own, 150, &places));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
