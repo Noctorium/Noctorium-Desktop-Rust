@@ -19,6 +19,8 @@ pub enum WindowCommand {
     /// The window asked to close, and the app keeps it open: the music goes on in the tray.
     CancelClose,
     Title(String),
+    /// The mini player: small and above every other window, or back to the full window.
+    Mini(bool),
 }
 
 /// The window, as the app sees it. Safe to hold on any thread: threads wake the window when they post an event.
@@ -48,7 +50,18 @@ impl WindowHost for EguiHost {
     }
 
     fn command(&self, command: WindowCommand) {
-        use eframe::egui::ViewportCommand;
+        use eframe::egui::{ViewportCommand, WindowLevel};
+        if let WindowCommand::Mini(on) = command {
+            let (level, least, size) = if on {
+                (WindowLevel::AlwaysOnTop, [300.0, 130.0], [380.0, 150.0])
+            } else {
+                (WindowLevel::Normal, [860.0, 560.0], [1240.0, 800.0])
+            };
+            self.0.send_viewport_cmd(ViewportCommand::MinInnerSize(least.into()));
+            self.0.send_viewport_cmd(ViewportCommand::InnerSize(size.into()));
+            self.0.send_viewport_cmd(ViewportCommand::WindowLevel(level));
+            return;
+        }
         let command = match command {
             WindowCommand::Show => ViewportCommand::Visible(true),
             WindowCommand::Minimise(minimised) => ViewportCommand::Minimized(minimised),
@@ -56,6 +69,7 @@ impl WindowHost for EguiHost {
             WindowCommand::Close => ViewportCommand::Close,
             WindowCommand::CancelClose => ViewportCommand::CancelClose,
             WindowCommand::Title(title) => ViewportCommand::Title(title),
+            WindowCommand::Mini(_) => unreachable!(),
         };
         self.0.send_viewport_cmd(command);
     }

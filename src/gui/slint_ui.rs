@@ -151,6 +151,8 @@ impl WindowHost for SlintHost {
             }
             WindowCommand::CancelClose => {}
             WindowCommand::Title(title) => window.set_window_title(title.into()),
+            // shortcut: the Slint window has no mini player (no always-on-top there); add it if Slint becomes the default.
+            WindowCommand::Mini(_) => {}
         });
     }
 

@@ -98,11 +98,13 @@ pub struct Equalizer {
     pub custom_gains: [f32; 10],
     /// Decibels added before the bands.
     pub preamp_db: f32,
+    /// Voice down for singing along, out of a hundred: what both channels share taken down. Apart from `enabled`.
+    pub voice_down_percent: u32,
 }
 
 impl Default for Equalizer {
     fn default() -> Self {
-        Equalizer { enabled: false, preset: EqualizerPreset::Flat, custom_gains: [0.0; 10], preamp_db: 0.0 }
+        Equalizer { enabled: false, preset: EqualizerPreset::Flat, custom_gains: [0.0; 10], preamp_db: 0.0, voice_down_percent: 0 }
     }
 }
 
@@ -183,6 +185,9 @@ impl Shaping {
     /// The `af` chain: the equaliser, then evening out, then the booster behind its limiter and clipper.
     pub fn filters(&self) -> String {
         let mut chain: Vec<String> = Vec::new();
+        if let Some(voice) = voice_filter(self.equalizer.voice_down_percent) {
+            chain.push(voice);
+        }
         if let Some(eq) = equalizer_filter(&self.equalizer) {
             chain.push(eq);
         }
@@ -219,6 +224,15 @@ impl Shaping {
             boost::RELEASE_MS,
         ))
     }
+}
+
+/// Voice down: each channel less of what both share, as Base's MpvFilters.voiceFilter. Mono is made stereo first.
+fn voice_filter(percent: u32) -> Option<String> {
+    let other = percent.min(100) as f32 / 200.0;
+    (percent > 0).then(|| {
+        let own = 1.0 - other;
+        format!("@noctorium-voice:lavfi=[aformat=channel_layouts=stereo,pan=stereo|c0={own:.3}*c0-{other:.3}*c1|c1={own:.3}*c1-{other:.3}*c0]")
+    })
 }
 
 fn equalizer_filter(equalizer: &Equalizer) -> Option<String> {
@@ -350,8 +364,17 @@ mod tests {
     }
 
     #[test]
+    fn voice_down_takes_the_middle_out() {
+        let mut s = shaping();
+        s.equalizer.voice_down_percent = 100;
+        assert_eq!(s.filters(), "@noctorium-voice:lavfi=[aformat=channel_layouts=stereo,pan=stereo|c0=0.500*c0-0.500*c1|c1=0.500*c1-0.500*c0]");
+        s.equalizer.voice_down_percent = 50;
+        assert!(s.filters().contains("c0=0.750*c0-0.250*c1"));
+    }
+
+    #[test]
     fn a_custom_curve_is_held_in_range() {
-        let eq = Equalizer { enabled: true, preset: EqualizerPreset::Custom, custom_gains: [40.0, -40.0, f32::NAN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], preamp_db: 0.0 };
+        let eq = Equalizer { enabled: true, preset: EqualizerPreset::Custom, custom_gains: [40.0, -40.0, f32::NAN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], preamp_db: 0.0, voice_down_percent: 0 };
         assert_eq!(&eq.gains()[..3], &[12.0, -12.0, 0.0]);
     }
 }

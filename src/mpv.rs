@@ -67,13 +67,27 @@ enum Cmd {
         user_agent: Option<String>,
         start_ms: i64,
         paused: bool,
+        keep: Option<(PathBuf, PathBuf)>,
     },
     Pause(bool),
     Seek(i64),
     Levels(Levels),
     Stop,
     SetPath(Option<PathBuf>),
+    Crossfade(Duration),
 }
+
+/// What Settings offers for a crossfade, in seconds, Off first: as Base's `Crossfade.CHOICES`.
+pub const CROSSFADE_CHOICES: [u32; 10] = [0, 1, 2, 3, 4, 5, 6, 8, 10, 12];
+
+/// Whether the next song should start now, `fade_ms` before this one ends, so the two overlap: as Base's
+/// `Crossfade.startNextNow`. Not for a song too short to fade out of and back into, nor a stream with no end.
+pub fn start_next_now(fade_ms: i64, position_ms: i64, duration_ms: i64, playing: bool) -> bool {
+    fade_ms > 0 && playing && duration_ms >= fade_ms * 3 && position_ms >= duration_ms - fade_ms
+}
+
+/// How often a crossfade moves the volume.
+const FADE_STEP: Duration = Duration::from_millis(50);
 
 pub struct Engine {
     commands: Sender<Cmd>,
@@ -96,13 +110,15 @@ impl Engine {
                 let mut worker = Worker {
                     mpv,
                     levels,
+                    crossfade: Duration::ZERO,
                     session: None,
                     state: shared,
                     notify: Box::new(notify),
                 };
                 loop {
-                    // Thirty frames a second while the visualiser measures; five otherwise.
-                    let pace = if worker.levels.filters.contains(crate::audio::METER_LABEL) { 33 } else { 200 };
+                    // Thirty frames a second while the visualiser measures or a song fades in; five otherwise.
+                    let fading = worker.session.as_ref().is_some_and(|s| s.fade_in.is_some());
+                    let pace = if fading || worker.levels.filters.contains(crate::audio::METER_LABEL) { 33 } else { 200 };
                     match receiver.recv_timeout(Duration::from_millis(pace)) {
                         Ok(command) => worker.handle(command),
                         Err(RecvTimeoutError::Timeout) => {}
@@ -128,6 +144,12 @@ impl Engine {
 
     /// Plays `url`, and returns the number the song's end will be reported under.
     pub fn play(&self, url: String, user_agent: Option<String>, start_ms: i64, paused: bool) -> u64 {
+        self.play_keeping(url, user_agent, start_ms, paused, None)
+    }
+
+    /// As [`Engine::play`], and once mpv holds the whole song it is written to the first path, then moved to the
+    /// second: see [`crate::songcache`].
+    pub fn play_keeping(&self, url: String, user_agent: Option<String>, start_ms: i64, paused: bool, keep: Option<(PathBuf, PathBuf)>) -> u64 {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = self.commands.send(Cmd::Play {
             generation,
@@ -135,6 +157,7 @@ impl Engine {
             user_agent,
             start_ms,
             paused,
+            keep,
         });
         generation
     }
@@ -160,6 +183,11 @@ impl Engine {
     pub fn set_path(&self, path: Option<PathBuf>) {
         let _ = self.commands.send(Cmd::SetPath(path));
     }
+
+    /// How long a song playing fades out under the next one played; zero for none.
+    pub fn set_crossfade(&self, seconds: u32) {
+        let _ = self.commands.send(Cmd::Crossfade(Duration::from_secs(seconds as u64)));
+    }
 }
 
 struct Session {
@@ -174,11 +202,17 @@ struct Session {
     format_read: bool,
     /// Since when mpv has had nothing left to play, with the network gone.
     stalled: Option<Instant>,
+    /// Since when it has been coming up from silence, while a crossfade brings it in.
+    fade_in: Option<Instant>,
+    /// Where the song is written once mpv has all of it, and where it goes then; None once settled.
+    keep: Option<(PathBuf, PathBuf)>,
+    keep_asked: Option<Instant>,
 }
 
 struct Worker {
     mpv: Option<PathBuf>,
     levels: Levels,
+    crossfade: Duration,
     session: Option<Session>,
     state: Arc<Mutex<PlaybackState>>,
     notify: Box<dyn Fn(EngineEvent) + Send>,
@@ -193,10 +227,23 @@ impl Worker {
                 user_agent,
                 start_ms,
                 paused,
+                keep,
             } => {
-                self.stop();
-                match self.start(generation, &url, user_agent.as_deref(), start_ms, paused) {
-                    Ok(session) => {
+                // Another song while one plays fades into it, with a crossfade set; a song carried on from where it
+                // stopped never does.
+                let fading = !self.crossfade.is_zero()
+                    && start_ms == 0
+                    && !paused
+                    && self.session.as_ref().is_some_and(|s| s.heard && !s.paused);
+                if fading {
+                    self.fade_out();
+                } else {
+                    self.stop();
+                }
+                match self.start(generation, &url, user_agent.as_deref(), start_ms, paused, fading) {
+                    Ok(mut session) => {
+                        session.fade_in = fading.then(Instant::now);
+                        session.keep = keep;
                         *self.state.lock().unwrap() = PlaybackState {
                             status: Status::Loading,
                             position_ms: start_ms,
@@ -250,7 +297,36 @@ impl Worker {
                 *self.state.lock().unwrap() = PlaybackState::default();
             }
             Cmd::SetPath(path) => self.mpv = path,
+            Cmd::Crossfade(fade) => self.crossfade = fade,
         }
+    }
+
+    /// Lets the song playing go on in its own mpv while its volume goes down over the crossfade, then lets it go,
+    /// on a thread of its own: the next song has the engine to itself at once.
+    fn fade_out(&mut self) {
+        let Some(mut session) = self.session.take() else { return };
+        let from = if self.levels.muted { 0.0 } else { self.levels.volume as f64 * 100.0 };
+        let fade = self.crossfade;
+        std::thread::spawn(move || {
+            if session.connection.is_none() {
+                session.connection = Connection::open(&session.endpoint).ok();
+            }
+            if let Some(connection) = session.connection.as_mut() {
+                let started = Instant::now();
+                loop {
+                    let part = (started.elapsed().as_secs_f64() / fade.as_secs_f64()).min(1.0);
+                    if connection.request(serde_json::json!(["set_property", "volume", from * (1.0 - part)])).is_none() || part >= 1.0 {
+                        break;
+                    }
+                    std::thread::sleep(FADE_STEP);
+                }
+                let _ = connection.request(serde_json::json!(["quit"]));
+            }
+            let _ = session.child.kill();
+            let _ = session.child.wait();
+            #[cfg(unix)]
+            let _ = std::fs::remove_file(&session.endpoint);
+        });
     }
 
     fn start(
@@ -260,6 +336,7 @@ impl Worker {
         user_agent: Option<&str>,
         start_ms: i64,
         paused: bool,
+        from_silence: bool,
     ) -> Result<Session, String> {
         let mpv = self
             .mpv
@@ -274,7 +351,7 @@ impl Worker {
             "--input-terminal=no".into(),
             "--ytdl=no".into(),
             format!("--input-ipc-server={endpoint}"),
-            format!("--volume={:.2}", self.levels.volume * 100.0),
+            format!("--volume={:.2}", if from_silence { 0.0 } else { self.levels.volume * 100.0 }),
             format!("--mute={}", if self.levels.muted { "yes" } else { "no" }),
             "--title=Noctorium".into(),
             "--network-timeout=20".into(),
@@ -320,6 +397,9 @@ impl Worker {
             paused,
             format_read: false,
             stalled: None,
+            fade_in: None,
+            keep: None,
+            keep_asked: None,
         })
     }
 
@@ -383,6 +463,13 @@ impl Worker {
             }
         }
         let connection = session.connection.as_mut().unwrap();
+        if let Some(since) = session.fade_in {
+            let part = (since.elapsed().as_secs_f64() / self.crossfade.as_secs_f64().max(0.05)).min(1.0);
+            let _ = connection.request(serde_json::json!(["set_property", "volume", self.levels.volume as f64 * 100.0 * part]));
+            if part >= 1.0 {
+                session.fade_in = None;
+            }
+        }
         let position = connection.number("time-pos");
         let duration = connection.number("duration");
         let paused = connection.boolean("pause").unwrap_or(session.paused);
@@ -435,6 +522,27 @@ impl Worker {
         }
         if let Some(duration) = duration {
             state.duration_ms = (duration * 1000.0) as i64;
+        }
+        drop(state);
+        // Once a second: once mpv holds the whole song, from its first byte to its last, it writes it out as it
+        // came, so keeping it costs no second download. A song whose start mpv already let go of is not kept.
+        if session.heard && session.keep.is_some() && session.keep_asked.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            session.keep_asked = Some(Instant::now());
+            if let Some(cache) = connection.request(serde_json::json!(["get_property", "demuxer-cache-state"])) {
+                if cache.get("eof-cached").and_then(|v| v.as_bool()) == Some(true) {
+                    let (part, whole) = session.keep.take().unwrap();
+                    let whole_song = cache.get("bof-cached").and_then(|v| v.as_bool()) == Some(true);
+                    if let (true, Some(end)) = (whole_song, cache.get("cache-end").and_then(|v| v.as_f64())) {
+                        // Times, not "no": the "no" mpv's manual offers writes nothing in mpv 0.42.
+                        let written = connection.request(serde_json::json!(["dump-cache", 0, end + 1.0, part.to_string_lossy()]));
+                        if written.is_some() {
+                            crate::songcache::finish(&part, &whole);
+                        } else {
+                            let _ = std::fs::remove_file(&part);
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -556,7 +664,17 @@ impl Connection {
 
 #[cfg(test)]
 mod tests {
-    use super::cut_short;
+    use super::{cut_short, start_next_now};
+
+    #[test]
+    fn the_next_song_starts_the_fade_s_length_before_the_end() {
+        assert!(!start_next_now(5_000, 194_999, 200_000, true));
+        assert!(start_next_now(5_000, 195_000, 200_000, true));
+        assert!(!start_next_now(0, 199_000, 200_000, true), "off");
+        assert!(!start_next_now(5_000, 199_000, 200_000, false), "paused");
+        assert!(!start_next_now(5_000, 14_000, 14_000, true), "too short to fade");
+        assert!(!start_next_now(5_000, 9_000, 0, true), "a station has no end");
+    }
 
     #[test]
     fn a_song_cut_off_is_told_from_one_that_finished() {

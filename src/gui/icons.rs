@@ -28,6 +28,8 @@ pub enum Icon {
     Moon,
     Plus,
     Connect,
+    /// The mini player: a small window in the corner of a big one, drawn the same in every set.
+    Mini,
 }
 
 impl Icon {
@@ -52,6 +54,7 @@ impl Icon {
             Icon::Moon => "🌙",
             Icon::Plus => "＋",
             Icon::Connect => "📡",
+            Icon::Mini => "",
         }
     }
 }
@@ -146,6 +149,13 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, colour: Color32) {
                 painter.add(Shape::closed_line(points.iter().map(|p| pen.at(*p)).collect(), Stroke::new(pen.width() * 0.8, colour)));
             }
         }
+        return;
+    }
+    if icon == Icon::Mini {
+        let outer = Rect::from_center_size(rect.center(), vec2(rect.width(), rect.height() * 0.78));
+        painter.rect_stroke(outer, 2.0, Stroke::new((rect.width() * 0.09).max(1.2), colour), egui::StrokeKind::Inside);
+        let inner = Rect::from_min_max(outer.center() + vec2(rect.width() * 0.05, rect.height() * 0.02), outer.max - vec2(rect.width() * 0.12, rect.height() * 0.12));
+        painter.rect_filled(inner, 1.0, colour);
         return;
     }
     if set == IconSet::Standard || matches!(icon, Icon::Moon | Icon::Connect) {
@@ -249,7 +259,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, colour: Color32) {
             pen.path(&[(-0.75, 0.0), (0.75, 0.0)]);
             pen.path(&[(0.0, -0.75), (0.0, 0.75)]);
         }
-        Icon::Moon | Icon::Connect => {}
+        Icon::Moon | Icon::Connect | Icon::Mini => {}
     }
 }
 

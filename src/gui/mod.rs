@@ -141,12 +141,22 @@ pub enum Action {
     AddAllToQueue(Vec<Track>),
     ToggleLike(Track),
     StartRadio(Track),
+    /// A radio for one of [`crate::moods::MOODS`], by its place there.
+    MoodRadio(usize),
+    /// A radio from an artist, by name.
+    ArtistRadio(String),
+    /// Thumbs down in a radio: skipped, and kept out of it.
+    NotForRadio(Track),
     AddToPlaylist { id: String, track: Track },
     AddToNewPlaylist(Track),
     RemoveFromPlaylist { id: String, index: usize },
     MoveInPlaylist { id: String, from: usize, to: usize },
     /// A new playlist: a Noctorium playlist on every device, or a local one on this computer.
     CreatePlaylist { title: String, noctorium: bool },
+    /// Makes a smart playlist, local, and opens it.
+    CreateSmart { title: String, rules: crate::smart::SmartRules },
+    /// Changes a smart playlist's rules, and chooses its songs again.
+    SetSmartRules { id: String, rules: crate::smart::SmartRules },
     /// Makes a playlist a Noctorium playlist, or a local one again.
     SetPlaylistNoctorium { id: String, noctorium: bool },
     /// Where Noctorium playlists are kept.
@@ -171,6 +181,8 @@ pub enum Action {
     Follow(Playlist),
     Unfollow(String),
     TogglePlay,
+    /// The small window that stays on top, or back to the full one.
+    Mini(bool),
     Next,
     Previous,
     Seek(i64),
@@ -433,6 +445,8 @@ pub enum Event {
     Playlists { id: u64, result: Result<Vec<Playlist>, String> },
     Link { result: Result<Track, String> },
     Radio { seed: String, result: Result<Vec<Track>, String> },
+    /// A mood's or an artist's radio, its songs found.
+    RadioFound { name: String, result: Result<Vec<Track>, String> },
     Stations { id: u64, result: Result<Vec<Track>, String> },
     RadioCountries(Result<Vec<crate::radio::RadioCountry>, String>),
     Lyrics { key: String, result: Result<Option<Lyrics>, String> },
@@ -647,6 +661,8 @@ pub struct Inputs {
     pub new_playlist: String,
     pub follow_link: String,
     pub renaming: Option<(String, String)>,
+    /// The smart playlist whose rules are being changed: its id, and the rules so far.
+    pub smart_edit: Option<(String, crate::smart::SmartRules)>,
     /// The YouTube playlist being edited: its id, name, description and privacy.
     pub youtube_edit: Option<(String, String, String, crate::accounts::Privacy)>,
     pub confirm_delete: Option<String>,
@@ -728,6 +744,8 @@ pub struct App {
     pub loaded: Option<Track>,
     /// Where to start the queue's current song when play is pressed, after a restore.
     resume_at: i64,
+    /// The song the next one was started early for, by a crossfade: once for each.
+    crossfaded: Option<u64>,
     retried: HashSet<String>,
     prefetched: HashSet<String>,
     /// The songs whose close-match note above the lyrics was closed, until Noctorium is next opened.
@@ -748,6 +766,11 @@ pub struct App {
     applied_animations: Option<bool>,
     /// What was played here, newest first, for the profile.
     pub play_history: Vec<store::HistoryEntry>,
+    /// What each smart playlist chose when it was last opened, by its id.
+    pub smart_now: HashMap<String, Vec<Track>>,
+    /// The radio playing ("Chill radio"), and the songs thumbed down in it.
+    pub radio_now: Option<String>,
+    radio_out: HashSet<String>,
     /// The Connect key, kept so Connect can start again when it is switched on or renamed.
     connect_key: Option<String>,
     last_connect_probe: Instant,
@@ -827,8 +850,12 @@ pub struct App {
     /// Whether the system is dark, where it says.
     system_dark: Option<bool>,
     told_about_tray: bool,
+    /// The mini player: the window small and on top, with the song and its controls only.
+    pub mini: bool,
     pub startup_mode: crate::startup::Mode,
     pub downloads: crate::downloads::Store,
+    /// Songs kept as they play; its switch and size are the settings', set again before each song.
+    pub song_cache: crate::songcache::SongCache,
     /// Downloads and saves under way, by song, with how far along each is.
     pub jobs: HashMap<String, (String, f32)>,
     pub presence: crate::discord::Presence,
@@ -972,6 +999,7 @@ impl App {
         };
         let levels = levels_for(&settings, settings.repeat, false);
         let engine = Engine::new(mpv_path.clone(), levels, notify);
+        engine.set_crossfade(settings.crossfade_seconds);
         let mut queue = Queue::default();
         queue.repeat = settings.repeat;
         queue.shuffle = settings.shuffle;
@@ -1019,6 +1047,7 @@ impl App {
             generation: 0,
             loaded: None,
             resume_at,
+            crossfaded: None,
             retried: HashSet::new(),
             prefetched: HashSet::new(),
             closed_close_matches: HashSet::new(),
@@ -1035,6 +1064,9 @@ impl App {
             applied_text_size: None,
             applied_animations: None,
             play_history: store::load_history(&places_for_downloads),
+            smart_now: HashMap::new(),
+            radio_now: None,
+            radio_out: HashSet::new(),
             connect_key: None,
             last_connect_probe: Instant::now(),
             sleep_fade: 1.0,
@@ -1087,7 +1119,9 @@ impl App {
             page_picture: None,
             system_dark: None,
             told_about_tray: false,
+            mini: false,
             startup_mode: crate::startup::Mode::Off,
+            song_cache: crate::songcache::SongCache::new(places_for_downloads.file("song-cache")),
             downloads: crate::downloads::Store::open(&places_for_downloads),
             jobs: HashMap::new(),
             presence: crate::discord::Presence::start(),
@@ -1520,12 +1554,52 @@ impl App {
     }
 
     fn open(&mut self, page: Page) {
+        if let Page::Playlist(id) = &page {
+            self.choose_smart(id);
+        }
         let metering = self.page == Page::NowPlaying;
         self.open_page(page);
         // The meter costs mpv something, so it is in the filters only while Now playing shows it.
         if metering != (self.page == Page::NowPlaying) {
             self.engine.set_levels(self.levels());
         }
+    }
+
+    /// A mood's or an artist's radio: YouTube Music's radio from a song found for [query], one of the first five when
+    /// [pick] is, the first otherwise.
+    fn radio_from(&mut self, name: String, query: String, pick: bool) {
+        self.radio_out.clear();
+        self.toast(format!("Starting {name}…"), false);
+        let pick_at = if pick { (store::now_seconds() as usize) % 5 } else { 0 };
+        self.spawn(move || {
+            let result = crate::ytmusic::search_songs(&query, 5).and_then(|found| {
+                let seed = found.get(pick_at.min(found.len().saturating_sub(1))).cloned().ok_or("Nothing found")?;
+                let mut songs = vec![seed.clone()];
+                songs.extend(crate::ytmusic::radio(&seed.id, 25)?.into_iter().filter(|t| t.id != seed.id));
+                Ok(songs)
+            });
+            Event::RadioFound { name, result }
+        });
+    }
+
+    /// The listener's own songs, for a radio's familiar share: liked first, then the most played, then the playlists'.
+    fn familiar(&self) -> Vec<Track> {
+        let mut counts: HashMap<String, (usize, &Track)> = HashMap::new();
+        for entry in &self.play_history {
+            counts.entry(entry.track.queue_key()).or_insert((0, &entry.track)).0 += 1;
+        }
+        let mut heard: Vec<(usize, &Track)> = counts.into_values().collect();
+        heard.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
+        let kept = self.library.playlists.iter().filter(|p| p.smart.is_none()).flat_map(|p| p.tracks.iter());
+        self.library.liked.iter().chain(heard.into_iter().map(|(_, t)| t)).chain(kept).cloned().collect()
+    }
+
+    /// Chooses a smart playlist's songs afresh, from the history here and the other playlists. Nothing for another kind.
+    fn choose_smart(&mut self, id: &str) {
+        let Some(rules) = self.library.playlists.iter().find(|p| p.id == id).and_then(|p| p.smart.clone()) else { return };
+        let now = store::now_seconds();
+        let chosen = crate::smart::tracks(&rules, &self.play_history, &self.library.playlists, |t| self.library.is_liked(t), now, now as u64);
+        self.smart_now.insert(id.to_string(), chosen);
     }
 
     fn open_page(&mut self, page: Page) {
@@ -1967,6 +2041,8 @@ impl App {
         if tracks.is_empty() {
             return;
         }
+        // Anything else chosen ends a radio; a radio names itself again once its songs are playing.
+        self.radio_now = None;
         self.queue.play_queue(tracks, index);
         self.queue.clear_suggestions();
         self.start_current(0, false);
@@ -1998,6 +2074,15 @@ impl App {
         }
         // A downloaded song plays from its file: no lookup, and no network.
         if let Some(file) = self.downloads.file_for(&track) {
+            self.resolving = None;
+            self.generation = self.engine.play(file.to_string_lossy().into_owned(), None, start_ms, paused);
+            self.started(track);
+            self.fetch_lyrics_if_open();
+            return;
+        }
+        // Kept whole when it last played: as good as downloaded.
+        self.song_cache.set(self.settings.song_cache, self.settings.song_cache_mb);
+        if let Some(file) = self.song_cache.file_for(&track) {
             self.resolving = None;
             self.generation = self.engine.play(file.to_string_lossy().into_owned(), None, start_ms, paused);
             self.started(track);
@@ -2390,7 +2475,7 @@ impl App {
             Action::QueueJump(index) => self.room_item(index, "jump", None),
             Action::QueueRemove(index) => self.room_item(index, "remove", None),
             Action::QueueMove { from, to } => self.room_item(from, "move", Some(to)),
-            Action::PlayShuffled(_) | Action::StartRadio(_) | Action::PlayStation(_) | Action::ToggleShuffle | Action::CycleRepeat
+            Action::PlayShuffled(_) | Action::StartRadio(_) | Action::MoodRadio(_) | Action::ArtistRadio(_) | Action::NotForRadio(_) | Action::PlayStation(_) | Action::ToggleShuffle | Action::CycleRepeat
             | Action::QueueShuffleUpcoming | Action::QueueClearUpcoming | Action::QueueClear | Action::PlaySuggestion(_) => {
                 self.toast("That is for your own queue. Leave the room to use it.", true)
             }
@@ -2490,6 +2575,31 @@ impl App {
             }
             return;
         }
+        if self.queue.next(true).is_some() {
+            self.start_current(0, false);
+            self.queue_changed();
+        }
+    }
+
+    /// Starts the next song the crossfade's length before this one ends, for the engine to fade the two together,
+    /// and does here what the song's end would otherwise do. Not on repeat-one, in a room, or with the sleep timer
+    /// waiting for the end of the song.
+    fn crossfade_if_due(&mut self) {
+        let state = self.engine.state();
+        let fade_ms = self.settings.crossfade_seconds as i64 * 1000;
+        if state.generation != self.generation
+            || self.crossfaded == Some(self.generation)
+            || self.loaded.is_none()
+            || !self.queue.has_next()
+            || self.settings.repeat == RepeatMode::One
+            || self.sleep == Some(Sleep::EndOfSong)
+            || self.in_room()
+            || !crate::mpv::start_next_now(fade_ms, state.position_ms, state.duration_ms, state.status == Status::Playing)
+        {
+            return;
+        }
+        self.crossfaded = Some(self.generation);
+        self.loaded = None;
         if self.queue.next(true).is_some() {
             self.start_current(0, false);
             self.queue_changed();
@@ -2653,7 +2763,14 @@ impl App {
                 self.resolving = None;
                 match result {
                     Ok(resolved) => {
-                        self.generation = self.engine.play(resolved.url, resolved.user_agent, start_ms, paused);
+                        // Room made first, then kept as it plays.
+                        self.song_cache.set(self.settings.song_cache, self.settings.song_cache_mb);
+                        let keep = self.song_cache.target_for(&track);
+                        if keep.is_some() {
+                            let cache = self.song_cache.clone();
+                            std::thread::spawn(move || cache.trim());
+                        }
+                        self.generation = self.engine.play_keeping(resolved.url, resolved.user_agent, start_ms, paused, keep);
                         self.started(track);
                         if let Some(note) = note {
                             self.toast(note, false);
@@ -2686,6 +2803,15 @@ impl App {
                 Ok(track) => self.play_tracks(vec![track], 0),
                 Err(why) => self.toast(why, true),
             },
+            Event::RadioFound { name, result } => {
+                let found = result.unwrap_or_default();
+                let list = crate::moods::mix(found, self.familiar(), self.settings.radio_mix, &self.radio_out);
+                if list.is_empty() {
+                    return self.toast(format!("Nothing came back for {name}. Is the internet there?"), true);
+                }
+                self.play_tracks(list, 0);
+                self.radio_now = Some(name);
+            }
             Event::Radio { seed, result } => {
                 if self.queue.suggestions_seed.as_deref() != Some(seed.as_str()) {
                     return;
@@ -2699,6 +2825,10 @@ impl App {
                             if !fresh.is_empty() {
                                 tracks = fresh;
                             }
+                        }
+                        // In a radio, its thumbs down stay out and its share of the listener's own songs goes in.
+                        if self.radio_now.is_some() {
+                            tracks = crate::moods::mix(tracks, self.familiar(), self.settings.radio_mix, &self.radio_out);
                         }
                         self.queue.set_suggestions(seed, tracks);
                         self.prefetch_upcoming();
@@ -3368,7 +3498,14 @@ impl App {
                 }
             }
             Event::Tray(command) => match command {
+                crate::tray::Command::Mini => {
+                    self.set_mini(true);
+                    self.window_minimised = false;
+                    self.host.command(host::WindowCommand::Minimise(false));
+                    self.host.command(host::WindowCommand::Focus);
+                }
                 crate::tray::Command::Open => {
+                    self.set_mini(false);
                     self.window_minimised = false;
                     self.host.command(host::WindowCommand::Minimise(false));
                     self.host.command(host::WindowCommand::Focus);
@@ -3558,7 +3695,27 @@ impl App {
                 }
             }
             Action::StartRadio(track) if track.provider.is_radio() => self.perform(Action::PlayStation(track)),
+            Action::MoodRadio(at) => {
+                let Some(&(label, search)) = crate::moods::MOODS.get(at) else { return };
+                self.radio_from(format!("{label} radio"), search.to_string(), true);
+            }
+            Action::ArtistRadio(name) => self.radio_from(format!("{name} radio"), name, false),
+            Action::NotForRadio(track) => {
+                let key = track.queue_key();
+                self.radio_out.insert(key.clone());
+                let current = self.queue.current_index;
+                let later: Vec<usize> = self.queue.tracks.iter().enumerate().filter(|(at, t)| *at as isize > current && t.queue_key() == key).map(|(at, _)| at).collect();
+                for at in later.into_iter().rev() {
+                    self.queue.remove_at(at);
+                }
+                if self.queue.current().is_some_and(|t| t.queue_key() == key) {
+                    self.next();
+                }
+                self.queue_changed();
+            }
             Action::StartRadio(track) => {
+                self.radio_now = Some(format!("{} radio", track.title));
+                self.radio_out.clear();
                 self.queue.play_queue(vec![track.clone()], 0);
                 self.queue.clear_suggestions();
                 self.start_current(0, false);
@@ -3569,8 +3726,26 @@ impl App {
                 self.toast("Radio started", false);
                 self.queue_changed();
             }
+            Action::CreateSmart { title, rules } => {
+                let mut playlist = LocalPlaylist::create(&title, store::now_seconds());
+                playlist.smart = Some(rules);
+                playlist.touch();
+                let id = playlist.id.clone();
+                self.library.playlists.push(playlist);
+                self.playlists_changed();
+                self.open(Page::Playlist(id));
+            }
+            Action::SetSmartRules { id, rules } => {
+                if let Some(playlist) = self.library.playlist_mut(&id).filter(|p| p.smart.is_some()) {
+                    playlist.smart = Some(rules);
+                    playlist.touch();
+                }
+                self.playlists_changed();
+                self.choose_smart(&id);
+            }
             Action::AddToPlaylist { id, track } => {
-                if let Some(playlist) = self.library.playlist_mut(&id) {
+                // A smart playlist's songs are its rules'.
+                if let Some(playlist) = self.library.playlist_mut(&id).filter(|p| p.smart.is_none()) {
                     playlist.tracks.push(track.clone());
                     playlist.touch();
                     let title = playlist.title.clone();
@@ -3732,6 +3907,7 @@ impl App {
                 store::save_followed(&self.places, &self.library);
             }
             Action::TogglePlay => self.toggle_play(),
+            Action::Mini(on) => self.set_mini(on),
             Action::Next => self.next(),
             Action::Previous => self.previous(),
             Action::Seek(ms) => {
@@ -3950,6 +4126,9 @@ impl App {
                         }
                         _ => {}
                     }
+                }
+                if old.crossfade_seconds != self.settings.crossfade_seconds {
+                    self.engine.set_crossfade(self.settings.crossfade_seconds);
                 }
                 if old.sleep_fade_seconds != self.settings.sleep_fade_seconds && self.sleep_fade < 1.0 {
                     self.sleep_fade = 1.0;
@@ -4939,6 +5118,13 @@ impl App {
         });
     }
 
+    fn set_mini(&mut self, on: bool) {
+        if self.mini != on {
+            self.mini = on;
+            self.host.command(host::WindowCommand::Mini(on));
+        }
+    }
+
     fn keep_tray_in_step(&mut self) {
         let Some(tray) = &self.tray else { return };
         let song = self.loaded.as_ref().map(|t| format!("{} · {}", t.title, t.artist_line()));
@@ -5142,6 +5328,7 @@ impl App {
         self.feed_widgets();
         self.feed_connect();
         self.track_listening();
+        self.crossfade_if_due();
         self.poll_authorization();
         self.run_quick_search();
         if self.in_room() {
@@ -5287,6 +5474,8 @@ impl eframe::App for App {
         // A first start: the setup, in place of the player and the pages, until it is finished or skipped.
         if !self.settings.setup_done {
             pages::first_time_setup(self, ctx, &mut actions);
+        } else if self.mini {
+            player::mini_player(self, ctx, &mut inputs, &mut actions);
         } else {
             player::player_bar(self, ctx, &mut inputs, &mut actions);
             pages::rail(self, ctx, &mut actions);

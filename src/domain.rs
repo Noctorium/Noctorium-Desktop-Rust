@@ -214,6 +214,9 @@ pub struct LocalPlaylist {
     /// When it was last changed, in milliseconds, for telling which of two copies is newer. Kotlin's `updatedAtMillis`.
     #[serde(default)]
     pub updated_at_millis: i64,
+    /// A smart playlist's rules; its stored tracks stay empty, and its songs are chosen when it is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smart: Option<crate::smart::SmartRules>,
 }
 
 impl LocalPlaylist {
@@ -227,6 +230,7 @@ impl LocalPlaylist {
             imported_from: None,
             synced: false,
             updated_at_millis: now * 1000,
+            smart: None,
         }
     }
 

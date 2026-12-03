@@ -14,6 +14,8 @@
 //! Settings by its name in the code, `settingspage:Theme`. Each waits `NOCTORIUM_CAPTURE_WAIT` seconds (eight by default) for the
 //! services to answer and the covers to arrive.
 //!
+//! `mini` turns to the mini player and pictures it.
+//!
 //! `artist:sc|<name>|<profile>` and `artist:ytm|<name>` open an artist's page.
 //!
 //! Radio has steps of its own that take no picture: `radio`, `music`, `artists` and `playlists` choose the search's kind, `ctrlf`
@@ -125,6 +127,7 @@ impl Capture {
 
 fn app_page_differs(app: &App, step: &str) -> bool {
     match step {
+        "mini" => !app.mini,
         "home" => app.page != Page::Home,
         "library" => app.page != Page::Library,
         "queue" => app.page != Page::Queue,
@@ -173,6 +176,7 @@ fn open(step: &str, app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
         return;
     }
     match step {
+        "mini" => return actions.push(Action::Mini(true)),
         "radio" => return actions.push(Action::SetSearchKind(super::SearchKind::Radio)),
         "music" => return actions.push(Action::SetSearchKind(super::SearchKind::Music)),
         "artists" => return actions.push(Action::SetSearchKind(super::SearchKind::Artists)),

@@ -53,6 +53,54 @@ pub fn services(stats: &FullStats) -> Vec<(String, Color32, u64)> {
     rows
 }
 
+/// Fewer plays than this is not a year to look back on, as Base's YearInReview has it.
+const YEAR_MIN_STREAMS: u64 = 20;
+
+/// "9 pm" for 21.
+fn hour_name(hour: u32) -> String {
+    match hour {
+        0 => "midnight".into(),
+        12 => "noon".into(),
+        h => format!("{} {}", (h + 11) % 12 + 1, if h < 12 { "am" } else { "pm" }),
+    }
+}
+
+/// The year in review over the year's stats, as one card: the facts the other apps give a page each.
+fn year_in_review(ui: &mut Ui, app: &App, stats: &FullStats, width: f32) {
+    let palette = app.palette;
+    if stats.streams < YEAR_MIN_STREAMS {
+        ui.label(RichText::new("Not enough plays this year for a year in review yet; the 30 days are worth a look.").color(palette.subtext));
+        ui.add_space(12.0);
+        return;
+    }
+    let busiest_hour = stats.hourly.iter().filter(|h| h.minutes > 0).max_by_key(|h| h.minutes).map(|h| hour_name(h.hour));
+    let busiest_day = stats.weekdays.iter().filter(|d| d.minutes > 0).max_by_key(|d| d.minutes).and_then(|d| WEEKDAYS.get(d.day as usize - 1));
+    let services = services(stats);
+    let total: u64 = services.iter().map(|s| s.2).sum::<u64>().max(1);
+    egui::Frame::new().fill(palette.accent.gamma_multiply(0.18)).corner_radius(CornerRadius::same(18)).inner_margin(22.0).show(ui, |ui| {
+        ui.set_width(width - 44.0);
+        ui.label(RichText::new("Your year in Noctorium").font(theme::bold(14.0)).color(palette.accent));
+        ui.label(RichText::new(format!("{} hours · {}", stats.ms_played / 3_600_000, plays(stats.streams))).font(theme::bold(30.0)).color(palette.text));
+        let mut line = |text: String| {
+            ui.label(RichText::new(text).color(palette.text));
+        };
+        if let Some(t) = stats.top_tracks.first() {
+            line(format!("Top song: {} — {}", t.title, t.artist));
+        }
+        if let Some(a) = stats.top_artists.first() {
+            line(format!("Top artist: {}", a.artist));
+        }
+        if let Some((name, _, streams)) = services.first() {
+            line(format!("Mostly on {name}: {}% of your plays", streams * 100 / total));
+        }
+        line(format!("Longest streak: {}", days(stats.streak.longest)));
+        if let Some(hour) = busiest_hour {
+            line(format!("Busiest hour: {hour}{}", busiest_day.map(|d| format!(" · busiest day: {d}")).unwrap_or_default()));
+        }
+    });
+    ui.add_space(14.0);
+}
+
 pub fn stats_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     let palette = app.palette;
     ui.label(RichText::new("Stats").font(theme::bold(28.0)).color(palette.text));
@@ -89,6 +137,9 @@ pub fn stats_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     };
 
     let width = ui.available_width().min(1100.0);
+    if app.stats_range == "365d" {
+        year_in_review(ui, app, stats, width);
+    }
     let tiles = [
         ("Listens", stats.streams.to_string()),
         ("Listened", listened(stats.ms_played)),

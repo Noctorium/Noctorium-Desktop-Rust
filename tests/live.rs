@@ -595,3 +595,42 @@ fn a_song_whose_network_goes_plays_what_it_has_and_says_where_it_stopped() {
         assert!((6_000..9_000).contains(&at_ms), "played what it had: {at_ms}");
     }
 }
+/// A song mpv holds whole is written to the song cache, and plays again from there. A tone mpv makes itself, played
+/// from a file with mpv's cache on, as every stream is: only mpv is needed.
+#[test]
+#[ignore]
+fn a_song_played_whole_is_kept() {
+    use noctorium::mpv::{Engine, Levels, Status};
+    use std::time::{Duration, Instant};
+    let mpv = std::env::var_os("NOCTORIUM_MPV_PATH").map(std::path::PathBuf::from)
+        .or_else(|| tools::find(Tool::Mpv, &Places::system()))
+        .expect("mpv must be installed for this test");
+    let folder = std::env::temp_dir().join(format!("noctorium-keep-live-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let tone = folder.join("tone.webm");
+    let made = std::process::Command::new(&mpv)
+        .args(["--no-config", "--no-video", "av://lavfi:sine=frequency=440:duration=30", &format!("--o={}", tone.display()), "--of=webm", "--oac=libopus"])
+        .output()
+        .unwrap();
+    assert!(tone.is_file(), "mpv made the tone: {}", String::from_utf8_lossy(&made.stdout));
+    let (part, whole) = (folder.join("song.part.mka"), folder.join("song.mka"));
+    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new() };
+    let engine = Engine::new(Some(mpv), levels, |_| {});
+    engine.play_keeping(tone.to_string_lossy().into_owned(), None, 0, false, Some((part.clone(), whole.clone())));
+    let started = Instant::now();
+    while !whole.is_file() {
+        assert!(started.elapsed() < Duration::from_secs(15), "kept within 15 s");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!("kept after {:?}: {} bytes", started.elapsed(), std::fs::metadata(&whole).unwrap().len());
+    assert!(!part.exists());
+    engine.play(whole.to_string_lossy().into_owned(), None, 0, false);
+    let started = Instant::now();
+    while !(engine.state().status == Status::Playing && engine.state().position_ms > 500) {
+        assert!(started.elapsed() < Duration::from_secs(10), "the kept song plays");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(engine.state().duration_ms > 25_000, "the whole song, {} ms", engine.state().duration_ms);
+    engine.stop();
+    let _ = std::fs::remove_dir_all(&folder);
+}

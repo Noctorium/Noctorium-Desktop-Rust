@@ -37,6 +37,9 @@ pub struct PlaylistFile {
     pub device: String,
     #[serde(default, deserialize_with = "crate::domain::forgiving_tracks")]
     pub tracks: Vec<Track>,
+    /// A smart playlist's rules, as Base writes them.
+    #[serde(default)]
+    pub smart: Option<crate::smart::SmartRules>,
 }
 
 fn format() -> String {
@@ -72,6 +75,7 @@ impl PlaylistFile {
             deleted: false,
             device: device.to_string(),
             tracks: playlist.tracks.clone(),
+            smart: playlist.smart.clone(),
         }
     }
 
@@ -85,6 +89,7 @@ impl PlaylistFile {
             imported_from: None,
             synced: true,
             updated_at_millis: self.updated_at,
+            smart: self.smart,
         }
     }
 }
@@ -145,6 +150,7 @@ pub fn merge(local: &[LocalPlaylist], tombstones: &BTreeMap<String, i64>, remote
                     deleted: true,
                     device: device.to_string(),
                     tracks: vec![],
+                    smart: None,
                 });
             }
         }
@@ -514,6 +520,7 @@ mod tests {
             imported_from: None,
             synced: true,
             updated_at_millis: at,
+            smart: None,
         }
     }
 
@@ -527,6 +534,7 @@ mod tests {
             deleted,
             device: String::new(),
             tracks: songs.iter().map(|s| song(s)).collect(),
+            smart: None,
         }
     }
 

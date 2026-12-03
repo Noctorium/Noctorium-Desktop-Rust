@@ -427,6 +427,9 @@ fn track_menu(
         }
     }
     item(ui, "📻  Start radio", Action::StartRadio(track.clone()));
+    if app.radio_now.is_some() && matches!(place, RowPlace::Queue) {
+        item(ui, "✕  Not for this radio", Action::NotForRadio(track.clone()));
+    }
     item(ui, if liked { "♥  Remove from Liked songs" } else { "♡  Add to Liked songs" }, Action::ToggleLike(track.clone()));
     ui.menu_button("＋  Add to playlist", |ui| {
         ui.set_min_width(180.0);
@@ -437,7 +440,7 @@ fn track_menu(
         if !app.library.playlists.is_empty() {
             ui.separator();
         }
-        for playlist in &app.library.playlists {
+        for playlist in app.library.playlists.iter().filter(|p| p.smart.is_none()) {
             if ui.button(&playlist.title).clicked() {
                 actions.push(Action::AddToPlaylist { id: playlist.id.clone(), track: track.clone() });
                 ui.close();

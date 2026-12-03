@@ -61,6 +61,7 @@ pub enum SettingsPage {
     Browsing,
     Sound,
     PlaybackQueue,
+    Engine,
     Lyrics,
     YouTube,
     SoundCloud,
@@ -83,7 +84,7 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 29] = [
+    pub const ALL: [SettingsPage; 30] = [
         SettingsPage::Account,
         SettingsPage::Profile,
         SettingsPage::NoctoriumPlaylists,
@@ -94,6 +95,7 @@ impl SettingsPage {
         SettingsPage::Browsing,
         SettingsPage::Sound,
         SettingsPage::PlaybackQueue,
+        SettingsPage::Engine,
         SettingsPage::Lyrics,
         SettingsPage::YouTube,
         SettingsPage::SoundCloud,
@@ -127,6 +129,7 @@ impl SettingsPage {
             SettingsPage::Browsing => "Home and browsing",
             SettingsPage::Sound => "Sound",
             SettingsPage::PlaybackQueue => "Playback and queue",
+            SettingsPage::Engine => "Engine and song cache",
             SettingsPage::Lyrics => "Lyrics providers",
             SettingsPage::YouTube => "YouTube Music account",
             SettingsPage::SoundCloud => "SoundCloud account",
@@ -154,7 +157,7 @@ impl SettingsPage {
         match self {
             Account | Profile | NoctoriumPlaylists => Section::You,
             Theme | Text | PlayerBar | NowPlaying | Browsing => Section::Look,
-            Sound | PlaybackQueue | Lyrics => Section::Listening,
+            Sound | PlaybackQueue | Engine | Lyrics => Section::Listening,
             YouTube | SoundCloud | Spotify | Bandcamp | Vk | AppleMusic | Deezer | Tidal | Scrobbling | Discord | StreamWidgets => Section::Services,
             Startup | Shortcuts | Downloads | PlaybackTools => Section::Device,
             Updates | Experimental | Diagnostics => Section::About,
@@ -175,6 +178,7 @@ impl SettingsPage {
             Browsing => "🏠",
             Sound => "🎚",
             PlaybackQueue => "☰",
+            Engine => "⚡",
             Lyrics => "🎤",
             YouTube => "▶",
             SoundCloud => "☁",
@@ -336,6 +340,7 @@ fn tile_text(app: &App, page: SettingsPage) -> TileText {
                 plain("Equaliser off".into())
             }
         }
+        SettingsPage::Engine => on(format!("Original engine · song cache {}", if s.song_cache { "on" } else { "off" }), s.song_cache),
         SettingsPage::PlaybackQueue => plain(format!(
             "{:.2}× · autoplay {} · queue {}",
             s.speed,
@@ -551,6 +556,8 @@ const INDEX: &[Entry] = &[
     e(P::PlaybackQueue, "Keep the queue between launches", Some("The queue"), "Opens with the queue as you left it, and picks the song up where it was.", "remember queue restore queue resume save queue restore session"),
     e(P::PlaybackQueue, "Sleep timer", Some("Sleep timer"), "The music grows quieter over the sleep timer's last moments instead of stopping dead.", "sleep timer bedtime fade fade out"),
     e(P::PlaybackQueue, "SponsorBlock", Some("Skipping"), "Skip the parts of a YouTube video that are not the music: intros, outros, sponsor reads.", "sponsorblock sponsor block skip sponsors skip intro skip outro adverts ads"),
+    e(P::Engine, "Engine", Some("Engine"), "What finds songs: the original engine, yt-dlp. The Noctorium engine is not in this version yet.", "engine yt-dlp noctorium engine default engine extractor faster"),
+    e(P::Engine, "Keep songs as they play", Some("Song cache"), "Each song kept once mpv has all of it, to play again at once and offline.", "cache offline keep songs storage space empty cache clear cache song cache"),
     e(P::Lyrics, "Warn when lyrics are a close match", Some("Close matches"), "The note above lyrics found for a song under another name, that they may not be its own.", "close match wrong lyrics lyrics warning approximate fuzzy reupload uploaded"),
     e(P::Lyrics, "Open lyrics on", Some("Open lyrics on"), "Which source the lyrics open on. Every source is still asked.", "lyrics provider lyrics source lrclib genius musixmatch better lyrics karalyr synclrc happi synced lyrics"),
     e(P::YouTube, "YouTube Music account", Some("Sign-in"), "Your YouTube Music, signed in from a browser you already use.", "youtube ytm google sign in login cookies browser firefox chrome edge"),
@@ -707,6 +714,7 @@ pub fn page(ui: &mut Ui, app: &App, page: SettingsPage, inputs: &mut Inputs, act
         SettingsPage::Browsing => browsing(ui, app, actions),
         SettingsPage::Sound => sound(ui, app, actions),
         SettingsPage::PlaybackQueue => playback_queue(ui, app, actions),
+        SettingsPage::Engine => engine_page(ui, app, actions),
         SettingsPage::Lyrics => lyrics(ui, app, actions),
         SettingsPage::YouTube => service_account(ui, app, ProviderType::YoutubeMusic, actions),
         SettingsPage::SoundCloud => service_account(ui, app, ProviderType::Soundcloud, actions),
@@ -1597,6 +1605,41 @@ fn sound(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     });
 }
 
+/// Which engine finds songs, and the songs kept as they play.
+fn engine_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
+    let palette = app.palette;
+    group(ui, app, "Engine", Some("What finds songs and their audio."), |ui| {
+        ui.horizontal(|ui| {
+            let _ = ui.selectable_label(true, "Original engine (yt-dlp)");
+            ui.add_enabled(false, egui::Button::new("Noctorium engine"))
+                .on_disabled_hover_text("In the Kotlin desktop, the phone and the terminal; not in this version yet.");
+        });
+        ui.label(RichText::new("The Noctorium engine is in the other Noctorium apps; this one uses the original.").font(theme::regular(12.0)).color(palette.faint));
+    });
+    group(ui, app, "Song cache", Some("Each song kept once mpv has all of it, so playing it again starts at once and works with no internet. Never radio."), |ui| {
+        with_settings(app, actions, |s| {
+            let mut changed = switch(ui, &palette, &mut s.song_cache, "Keep songs as they play", "On by default. The songs played longest ago make room first.");
+            changed |= labelled(ui, &palette, "At most", |ui| {
+                let mut changed = false;
+                for mb in crate::songcache::SIZES_MB {
+                    changed |= ui.selectable_value(&mut s.song_cache_mb, mb, crate::songcache::describe(mb * 1024 * 1024)).changed();
+                }
+                changed
+            });
+            changed
+        });
+        // shortcut: the folder is read each time the page is drawn; fine for hundreds of songs, cache the figure if it is ever slow.
+        let used = app.song_cache.bytes();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Kept now: {}", crate::songcache::describe(used))).font(theme::regular(12.0)).color(palette.faint));
+            if ui.add_enabled(used > 0, egui::Button::new("Empty the cache")).clicked() {
+                let cache = app.song_cache.clone();
+                std::thread::spawn(move || cache.clear());
+            }
+        });
+    });
+}
+
 fn playback_queue(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     use crate::store::{AutoplaySource, HomePlay};
     let palette = app.palette;
@@ -1641,6 +1684,40 @@ fn playback_queue(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
         if switch(ui, &palette, &mut restore, "Keep the queue between launches", "Opens with the queue as you left it, and picks the song up where it was.") {
             actions.push(Action::SetRestoreQueue(restore));
         }
+        with_settings(app, actions, |s| {
+            labelled(ui, &palette, "Crossfade", |ui| {
+                let mut changed = false;
+                for seconds in crate::mpv::CROSSFADE_CHOICES {
+                    let label = if seconds == 0 { "Off".to_string() } else { format!("{seconds} s") };
+                    changed |= ui.selectable_value(&mut s.crossfade_seconds, seconds, label).changed();
+                }
+                changed
+            })
+        });
+        ui.label(RichText::new("Each song fades into the next instead of stopping first. Never inside an album.").font(theme::regular(12.0)).color(palette.faint));
+        with_settings(app, actions, |s| {
+            labelled(ui, &palette, "Radio mix", |ui| {
+                let mut changed = false;
+                for (percent, label) in crate::moods::MIXES {
+                    changed |= ui.selectable_value(&mut s.radio_mix, percent, label).changed();
+                }
+                changed
+            })
+        });
+        ui.label(RichText::new("How much of a radio from a song, an artist or a mood is songs you already play and like.").font(theme::regular(12.0)).color(palette.faint));
+        let mut eq = app.settings.equalizer.clone();
+        let picked = labelled(ui, &palette, "Voice down", |ui| {
+            let mut changed = false;
+            for percent in [0, 25, 50, 75, 100] {
+                let label = if percent == 0 { "Off".to_string() } else { format!("{percent}%") };
+                changed |= ui.selectable_value(&mut eq.voice_down_percent, percent, label).changed();
+            }
+            changed
+        });
+        if picked {
+            actions.push(Action::SetEqualizer(eq));
+        }
+        ui.label(RichText::new("For singing along: takes out what is the same in both ears, which is the voice on most songs, not all.").font(theme::regular(12.0)).color(palette.faint));
     });
     group(ui, app, "Sleep timer", Some("How the sleep timer ends the music."), |ui| {
         with_settings(app, actions, |s| {

@@ -328,6 +328,24 @@ fn home(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
         });
     });
     ui.add_space(8.0);
+    // A radio for each mood, and which one is playing.
+    ui.horizontal_wrapped(|ui| {
+        for (at, (label, _)) in crate::moods::MOODS.iter().enumerate() {
+            let on = app.radio_now.as_deref() == Some(&format!("{label} radio"));
+            if ui.selectable_label(on, *label).on_hover_text(format!("{label} radio")).clicked() {
+                actions.push(Action::MoodRadio(at));
+            }
+        }
+        if let Some(name) = &app.radio_now {
+            ui.label(RichText::new(format!("Playing {name}")).color(palette.subtext));
+        }
+        // Through December, the year in review: the Stats page over the year, its card on top.
+        if chrono::Datelike::month(&chrono::Local::now()) == 12 && ui.selectable_label(true, "Your year").clicked() {
+            actions.push(Action::Open(Page::Stats));
+            actions.push(Action::StatsRange("365d".into()));
+        }
+    });
+    ui.add_space(8.0);
     if app.yt_dlp.path.is_none() {
         notice(ui, &palette, "yt-dlp is not installed, so there is nothing to search or play yet. Settings › Playback tools installs it.", true);
         if primary(ui, &palette, "Open Playback tools").clicked() {
@@ -892,6 +910,18 @@ fn library(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<
         if secondary(ui, &palette, "＋ Local playlist").on_hover_text("Stays on this computer only").clicked() && named {
             actions.push(Action::CreatePlaylist { title: std::mem::take(&mut inputs.new_playlist), noctorium: false });
         }
+        if secondary(ui, &palette, "⚙ Smart playlist").on_hover_text("Songs chosen by rules you set, from what you play and your playlists").clicked() && named {
+            actions.push(Action::CreateSmart { title: std::mem::take(&mut inputs.new_playlist), rules: crate::smart::SmartRules::default() });
+        }
+    });
+    // The ready-made smart playlists, one click each; their rules can be changed on their page.
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Smart, ready-made:").color(palette.subtext));
+        for (title, rules) in crate::smart::ready_made() {
+            if ui.small_button(title).clicked() {
+                actions.push(Action::CreateSmart { title: title.to_string(), rules });
+            }
+        }
     });
     ui.add_space(8.0);
     if app.library.playlists.is_empty() {
@@ -901,7 +931,8 @@ fn library(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<
             ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
             for playlist in &app.library.playlists {
                 let art = playlist.tracks.first().and_then(|t| t.artwork_url.as_deref());
-                let subtitle = format!("{}{} songs", if playlist.synced { "☁ " } else { "" }, playlist.tracks.len());
+                let count = if playlist.smart.is_some() { "Smart playlist".to_string() } else { format!("{} songs", playlist.tracks.len()) };
+                let subtitle = format!("{}{count}", if playlist.synced { "☁ " } else { "" });
                 if card(ui, &palette, art, &playlist.title, &subtitle).clicked() {
                     actions.push(Action::Open(Page::Playlist(playlist.id.clone())));
                 }
@@ -997,10 +1028,18 @@ fn local_playlist(ui: &mut egui::Ui, app: &App, id: &str, inputs: &mut Inputs, a
         notice(ui, &palette, "This playlist is gone.", true);
         return;
     };
-    let art = playlist.tracks.first().and_then(|t| t.artwork_url.as_deref());
-    header(ui, app, art, "PLAYLIST", &playlist.title, &summary(&playlist.tracks));
+    // A smart playlist's songs are what its rules chose when it was opened.
+    let smart = playlist.smart.as_ref();
+    let tracks: &[Track] = if smart.is_some() { app.smart_now.get(id).map(Vec::as_slice).unwrap_or(&[]) } else { &playlist.tracks };
+    let art = tracks.first().and_then(|t| t.artwork_url.as_deref());
+    header(ui, app, art, if smart.is_some() { "SMART PLAYLIST" } else { "PLAYLIST" }, &playlist.title, &summary(tracks));
     ui.horizontal(|ui| {
-        play_buttons(ui, app, &playlist.tracks, actions);
+        play_buttons(ui, app, tracks, actions);
+        if let Some(rules) = smart.filter(|_| inputs.smart_edit.is_none()) {
+            if secondary(ui, &palette, "⚙  Edit rules").clicked() {
+                inputs.smart_edit = Some((id.to_string(), rules.clone()));
+            }
+        }
         ui.add_space(12.0);
         match &mut inputs.renaming {
             Some((renaming, title)) if renaming == id => {
@@ -1041,19 +1080,108 @@ fn local_playlist(ui: &mut egui::Ui, app: &App, id: &str, inputs: &mut Inputs, a
         if secondary(ui, &palette, label).on_hover_text(hint).clicked() {
             actions.push(Action::SetPlaylistNoctorium { id: id.to_string(), noctorium: !playlist.synced });
         }
-        if !playlist.tracks.is_empty() && secondary(ui, &palette, "🔗  Share").on_hover_text("Copy a link that opens this playlist in Noctorium").clicked() {
-            actions.push(Action::Copy(crate::sharelink::encode(&playlist.title, &playlist.tracks)));
+        if !tracks.is_empty() && secondary(ui, &palette, "🔗  Share").on_hover_text("Copy a link that opens this playlist in Noctorium").clicked() {
+            actions.push(Action::Copy(crate::sharelink::encode(&playlist.title, tracks)));
         }
-        let youtube_songs = playlist.tracks.iter().any(|t| matches!(t.provider, crate::domain::ProviderType::YoutubeMusic | crate::domain::ProviderType::YoutubeVideo));
+        let youtube_songs = smart.is_none() && playlist.tracks.iter().any(|t| matches!(t.provider, crate::domain::ProviderType::YoutubeMusic | crate::domain::ProviderType::YoutubeVideo));
         if app.youtube.is_some() && youtube_songs && secondary(ui, &palette, "⇪  To YouTube Music").on_hover_text("Make a private copy on YouTube Music").clicked() {
             actions.push(Action::YouTubeCreate { title: playlist.title.clone(), tracks: playlist.tracks.clone() });
         }
     });
     ui.add_space(10.0);
+    if smart.is_some() {
+        smart_editor(ui, app, id, inputs, actions);
+        if tracks.is_empty() {
+            ui.label(RichText::new("No songs match yet. Its songs come from what you play and your playlists: play more, or change its rules.").color(palette.faint));
+        }
+        track_list(ui, app, tracks, RowPlace::List, actions);
+        return;
+    }
     if playlist.tracks.is_empty() {
         ui.label(RichText::new("Empty. Add songs from anywhere with their ⋯ menu › Add to playlist.").color(palette.faint));
     }
     track_list(ui, app, &playlist.tracks, RowPlace::Playlist(id.to_string()), actions);
+}
+
+/// A smart playlist's rules, being changed: every rule or any, each with its one value, the most songs, the order.
+fn smart_editor(ui: &mut egui::Ui, app: &App, id: &str, inputs: &mut Inputs, actions: &mut Vec<Action>) {
+    use crate::smart::{SmartOrder, SmartRuleKind, MAX_LIMIT};
+    let palette = app.palette;
+    let Some((editing, rules)) = inputs.smart_edit.as_mut() else { return };
+    if editing != id {
+        return;
+    }
+    let mut done = None;
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Songs that match");
+            ui.selectable_value(&mut rules.match_all, true, "Every rule");
+            ui.selectable_value(&mut rules.match_all, false, "Any rule");
+        });
+        let mut remove = None;
+        for (at, rule) in rules.rules.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(rule.kind.label().replace(" …", "").replace('…', ""));
+                match rule.kind {
+                    SmartRuleKind::Liked | SmartRuleKind::NotLiked => {}
+                    SmartRuleKind::Artist => {
+                        ui.add(egui::TextEdit::singleline(&mut rule.text).hint_text("Name").desired_width(180.0));
+                    }
+                    SmartRuleKind::Service => {
+                        let shown = crate::smart::SERVICES.iter().find(|p| p.key_name() == rule.text).map_or(rule.text.clone(), |p| p.display_name().to_string());
+                        egui::ComboBox::from_id_salt(("smart-service", at)).selected_text(shown).show_ui(ui, |ui| {
+                            for provider in crate::smart::SERVICES {
+                                ui.selectable_value(&mut rule.text, provider.key_name().to_string(), provider.display_name());
+                            }
+                        });
+                    }
+                    _ => {
+                        ui.add(egui::DragValue::new(&mut rule.number).range(0..=99_999));
+                    }
+                }
+                if ui.small_button("✕").on_hover_text("Remove this rule").clicked() {
+                    remove = Some(at);
+                }
+            });
+        }
+        if let Some(at) = remove {
+            rules.rules.remove(at);
+        }
+        egui::ComboBox::from_id_salt("smart-add").selected_text("＋ Add a rule").show_ui(ui, |ui| {
+            for kind in SmartRuleKind::ALL {
+                if ui.selectable_label(false, kind.label()).clicked() {
+                    rules.rules.push(kind.fresh());
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("At most");
+            for limit in [25, 50, 100, 200, MAX_LIMIT] {
+                ui.selectable_value(&mut rules.limit, limit, format!("{limit}"));
+            }
+            ui.label("songs, in order");
+            egui::ComboBox::from_id_salt("smart-order").selected_text(rules.order.label()).show_ui(ui, |ui| {
+                for order in SmartOrder::ALL {
+                    ui.selectable_value(&mut rules.order, order, order.label());
+                }
+            });
+        });
+        ui.label(RichText::new("Chosen from the songs played on this computer and the songs in your playlists, again each time it is opened.").color(palette.faint));
+        ui.horizontal(|ui| {
+            if primary(ui, &palette, "Save").clicked() {
+                done = Some(Some(rules.clone()));
+            }
+            if secondary(ui, &palette, "Cancel").clicked() {
+                done = Some(None);
+            }
+        });
+    });
+    if let Some(saved) = done {
+        if let Some(rules) = saved {
+            actions.push(Action::SetSmartRules { id: id.to_string(), rules });
+        }
+        inputs.smart_edit = None;
+    }
 }
 
 fn remote_playlist(ui: &mut egui::Ui, app: &App, url: &str, inputs: &mut Inputs, actions: &mut Vec<Action>) {
@@ -1081,6 +1209,9 @@ fn remote_playlist(ui: &mut egui::Ui, app: &App, url: &str, inputs: &mut Inputs,
             Some(Loadable::Ready(playlist)) => {
                 ui.horizontal(|ui| {
                     play_buttons(ui, app, &playlist.tracks, actions);
+                    if secondary(ui, &palette, "📻  Radio").on_hover_text("New songs like theirs").clicked() {
+                        actions.push(Action::ArtistRadio(artist.name.clone()));
+                    }
                     if let Some(page) = crate::artists::page_url(&artist) {
                         if secondary(ui, &palette, &format!("🌐  Open on {}", artist.provider.display_name())).clicked() {
                             actions.push(Action::OpenUrl(page));

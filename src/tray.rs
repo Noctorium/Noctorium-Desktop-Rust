@@ -5,6 +5,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Open,
+    Mini,
     PlayPause,
     Next,
     Previous,
@@ -24,12 +25,14 @@ impl Tray {
         use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
         use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
         let open = MenuItem::new("Open Noctorium", true, None);
+        let mini = MenuItem::new("Mini player", true, None);
         let play = MenuItem::new("Play", true, None);
         let next = MenuItem::new("Next", true, None);
         let previous = MenuItem::new("Previous", true, None);
         let quit = MenuItem::new("Quit Noctorium", true, None);
         let menu = Menu::with_items(&[
             &open,
+            &mini,
             &PredefinedMenuItem::separator(),
             &play,
             &next,
@@ -40,6 +43,7 @@ impl Tray {
         .ok()?;
         let ids = [
             (open.id().clone(), Command::Open),
+            (mini.id().clone(), Command::Mini),
             (play.id().clone(), Command::PlayPause),
             (next.id().clone(), Command::Next),
             (previous.id().clone(), Command::Previous),

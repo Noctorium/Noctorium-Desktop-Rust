@@ -129,6 +129,14 @@ pub struct Settings {
     pub autoplay_avoid_recent: bool,
     /// Seconds over which the sleep timer lowers the volume before it pauses; zero stops at once.
     pub sleep_fade_seconds: u32,
+    /// Seconds one song fades into the next; zero for none. As Base's `crossfadeSeconds`.
+    pub crossfade_seconds: u32,
+    /// Each song kept on the disk once mpv has the whole of it; on by default. See [`crate::songcache`].
+    pub song_cache: bool,
+    /// The most the kept songs take, in megabytes, before those played longest ago make room.
+    pub song_cache_mb: u64,
+    /// How much of a radio is the listener's own songs, out of a hundred; 0, all new. As Base's `radioFamiliarPercent`.
+    pub radio_mix: u32,
     /// Songs played here go into the YouTube Music account's history.
     pub youtube_history: bool,
     /// Spotify's songs: matched on YouTube Music and played here, or played by Spotify itself (Premium).
@@ -260,6 +268,10 @@ impl Default for Settings {
             autoplay_from: AutoplaySource::default(),
             autoplay_avoid_recent: true,
             sleep_fade_seconds: 0,
+            crossfade_seconds: 0,
+            song_cache: true,
+            song_cache_mb: crate::songcache::DEFAULT_MB,
+            radio_mix: 0,
             youtube_history: true,
             spotify_playback: SpotifyPlayback::default(),
             spotify_device: String::new(),

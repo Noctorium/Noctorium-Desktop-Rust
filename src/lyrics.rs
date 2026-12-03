@@ -10,11 +10,13 @@ use regex::Regex;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct LyricLine {
     pub text: String,
     /// When the line starts, for synced lyrics.
     pub start_ms: Option<i64>,
+    /// When each word starts, for lyrics timed word by word; empty otherwise.
+    pub words: Vec<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -182,6 +184,7 @@ pub fn from_lrc(synced: Option<&str>, plain: Option<&str>) -> (Vec<LyricLine>, b
         if text.is_empty() {
             continue;
         }
+        let words = crate::karaoke::word_starts(&stamp.replace_all(raw, ""), &text);
         for found in stamp.captures_iter(raw) {
             let minutes: i64 = found[1].parse().unwrap_or(0);
             let seconds: i64 = found[2].parse().unwrap_or(0);
@@ -195,6 +198,7 @@ pub fn from_lrc(synced: Option<&str>, plain: Option<&str>) -> (Vec<LyricLine>, b
             timed.push(LyricLine {
                 text: text.clone(),
                 start_ms: Some((minutes * 60 + seconds) * 1000 + millis),
+                words: words.clone(),
             });
         }
     }
@@ -209,7 +213,7 @@ pub fn from_lrc(synced: Option<&str>, plain: Option<&str>) -> (Vec<LyricLine>, b
         .filter(|l| !l.trim().is_empty())
         .map(|text| LyricLine {
             text: text.to_string(),
-            start_ms: None,
+            ..Default::default()
         })
         .collect();
     (lines, false)
@@ -249,7 +253,7 @@ fn outcome(root: &serde_json::Value) -> Option<Lyrics> {
         return Some(Lyrics {
             lines: vec![LyricLine {
                 text: "♪ Instrumental track ♪".into(),
-                start_ms: None,
+                ..Default::default()
             }],
             synced: false,
             source: "LRCLIB".into(),
@@ -513,7 +517,7 @@ pub fn from_ttml(ttml: &str) -> Vec<LyricLine> {
             let start = begin.captures(&c[1]).and_then(|b| ttml_time(&b[1]));
             let text = decode_entities(&tag.replace_all(&c[2], ""));
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            (!text.is_empty()).then_some(LyricLine { text, start_ms: start })
+            (!text.is_empty()).then_some(LyricLine { text, start_ms: start, ..Default::default() })
         })
         .collect();
     lines.sort_by_key(|l| l.start_ms.unwrap_or(i64::MAX));
@@ -616,7 +620,7 @@ mod tests {
 
     #[test]
     fn a_short_answer_is_not_trusted() {
-        let short = vec![LyricLine { text: "404".into(), start_ms: None }];
+        let short = vec![LyricLine { text: "404".into(), ..Default::default() }];
         assert_eq!(result(Provider::Karalyr, short, false, None, "x").status, Status::NotFound);
         assert_eq!(result(Provider::Genius, vec![], false, Some("https://genius.com".into()), "Genius").status, Status::LinkOnly);
     }

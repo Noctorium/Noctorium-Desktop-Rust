@@ -188,6 +188,7 @@ choice!(
         Colour => ("Colour", "The line in bright writing, as it has always been."),
         Pill => ("Pill", "The line on a soft pill of the accent."),
         Larger => ("Larger", "The line a size up from the rest."),
+        Words => ("Word by word", "Each word fills with the accent as it is sung, to sing along."),
     }
 );
 

@@ -133,6 +133,30 @@ pub fn player_bar(app: &App, ctx: &egui::Context, inputs: &mut Inputs, actions: 
         });
 }
 
+/// The mini player, filling the small window: the song, a way back, the seek bar, the controls and the volume.
+pub fn mini_player(app: &App, ctx: &egui::Context, inputs: &mut Inputs, actions: &mut Vec<Action>) {
+    let palette = app.palette;
+    let frame = egui::Frame::new().fill(palette.panel.gamma_multiply(app.panel_opacity())).inner_margin(egui::Margin::symmetric(12, 10));
+    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+        let full = ui.max_rect();
+        let bar = Bar::of(app);
+        let top = Rect::from_min_size(full.min, vec2(full.width() - 40.0, 64.0));
+        track_block(ui, app, top, 64.0, 15.0, false, actions);
+        let back = Rect::from_min_size(pos2(full.right() - 32.0, full.top() + 16.0), Vec2::splat(32.0));
+        if icons::icon_button(&mut ui.new_child(UiBuilder::new().max_rect(back)), &palette, Icon::Mini, 32.0, true, "Back to the full window").clicked() {
+            actions.push(Action::Mini(false));
+        }
+        let seek = Rect::from_min_max(pos2(full.left(), top.bottom() + 4.0), pos2(full.right(), top.bottom() + 20.0));
+        seek_bar(ui, app, seek, bar.position, bar.duration, inputs, actions);
+        let row = Rect::from_min_max(pos2(full.left(), seek.bottom()), full.max);
+        ui.painter().text(row.left_center(), Align2::LEFT_CENTER, bar.clock("–:––"), theme::regular(11.5), palette.faint);
+        // Between the clock on the left and the volume on the right, so neither is drawn over.
+        transport(ui, app, Rect::from_min_max(pos2(row.left() + 64.0, row.top()), pos2(row.right() - 116.0, row.bottom())), false, 36.0, actions);
+        let mut right = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
+        volume::control(&mut right, app, 70.0, actions, |ui, icon, _, hint| icons::icon_button(ui, &palette, icon, 30.0, false, hint));
+    });
+}
+
 /// What every arrangement needs to know about the song: what is shown, and where in it the music is.
 struct Bar {
     position: i64,
@@ -355,6 +379,9 @@ fn tools(ui: &mut egui::Ui, app: &App, rect: Rect, compact: bool, actions: &mut 
     row.spacing_mut().item_spacing.x = 6.0;
     if looks.shows(PlayerButton::Volume) {
         volume::control(&mut row, app, if compact { 90.0 } else { 110.0 }, actions, |ui, icon, _, hint| icons::icon_button(ui, &palette, icon, 32.0, false, hint));
+    }
+    if icons::icon_button(&mut row, &palette, Icon::Mini, 32.0, false, "Mini player").clicked() {
+        actions.push(Action::Mini(true));
     }
     for tool in crate::morelooks::in_order(&TOOLS, &looks.button_order).into_iter().rev() {
     if !looks.shows(tool) {
@@ -591,7 +618,7 @@ fn toolbar(ui: &mut egui::Ui, app: &App, full: Rect, bar: &Bar, more: bool, inpu
                 actions.push(Action::AddToNewPlaylist(track.clone()));
                 ui.close();
             }
-            for playlist in &app.library.playlists {
+            for playlist in app.library.playlists.iter().filter(|p| p.smart.is_none()) {
                 if ui.button(&playlist.title).clicked() {
                     actions.push(Action::AddToPlaylist { id: playlist.id.clone(), track: track.clone() });
                     ui.close();
@@ -976,8 +1003,20 @@ pub(super) fn lyric_lines(ui: &mut egui::Ui, app: &App, lyrics: &Lyrics, centred
             } * scale;
             // What lies behind the line, put in once where the line is, is known.
             let behind = [ui.painter().add(egui::Shape::Noop), ui.painter().add(egui::Shape::Noop)];
+            // Word by word: the words sung so far in the accent, the rest of the line bright.
+            let text: egui::WidgetText = if is_current && looks.lyrics_highlight == LyricsHighlight::Words {
+                let count = crate::karaoke::sung(line, lyrics.lines.get(index + 1).and_then(|l| l.start_ms), state.position_ms);
+                let split = line.text.char_indices().nth(count).map_or(line.text.len(), |(at, _)| at);
+                let mut job = egui::text::LayoutJob::default();
+                for (part, tint) in [(&line.text[..split], palette.accent), (&line.text[split..], colour)] {
+                    RichText::new(part).font(theme::lyric(size)).color(tint).append_to(&mut job, ui.style(), egui::FontSelection::Default, Align::Min);
+                }
+                job.into()
+            } else {
+                RichText::new(&line.text).font(theme::lyric(size)).color(colour).into()
+            };
             let response = ui.add(
-                egui::Label::new(RichText::new(&line.text).font(theme::lyric(size)).color(colour))
+                egui::Label::new(text)
                     .wrap()
                     .halign(align)
                     .sense(if line.start_ms.is_some() { Sense::click() } else { Sense::hover() }),
