@@ -634,3 +634,61 @@ fn a_song_played_whole_is_kept() {
     engine.stop();
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// Repeat-one goes round and keeps going, while the song is kept and from the kept file; and with it off, a song
+/// played to its end says so, finished and not failed, for the queue to move on.
+#[test]
+#[ignore]
+fn repeat_one_goes_round_and_a_song_ends() {
+    use noctorium::mpv::{Engine, EngineEvent, Levels, Status};
+    use std::time::{Duration, Instant};
+    let mpv = std::env::var_os("NOCTORIUM_MPV_PATH").map(std::path::PathBuf::from)
+        .or_else(|| tools::find(Tool::Mpv, &Places::system()))
+        .expect("mpv must be installed for this test");
+    let folder = std::env::temp_dir().join(format!("noctorium-repeat-live-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let tone = folder.join("tone.webm");
+    std::process::Command::new(&mpv)
+        .args(["--no-config", "--no-video", "av://lavfi:sine=frequency=440:duration=5", &format!("--o={}", tone.display()), "--of=webm", "--oac=libopus"])
+        .output()
+        .unwrap();
+    assert!(tone.is_file());
+    let (part, whole) = (folder.join("song.part.mka"), folder.join("song.mka"));
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: true, filters: String::new() };
+    let engine = Engine::new(Some(mpv), levels.clone(), move |event| {
+        let _ = sender.send(event);
+    });
+    // Round and round for 13 s of a 5 s song: the position comes back to the start at least twice, and it never ends.
+    let rounds = |label: &str| {
+        let started = Instant::now();
+        let (mut wraps, mut last) = (0, 0);
+        while started.elapsed() < Duration::from_secs(13) {
+            let state = engine.state();
+            if state.position_ms + 2_000 < last { wraps += 1; }
+            last = state.position_ms;
+            assert!(receiver.try_recv().is_err(), "{label}: repeat-one never ends");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        println!("{label}: went round {wraps} times, {:?} at {} ms", engine.state().status, engine.state().position_ms);
+        assert!(wraps >= 2, "{label}: round at least twice, {wraps}");
+        assert_eq!(engine.state().status, Status::Playing, "{label}");
+    };
+    engine.play_keeping(tone.to_string_lossy().into_owned(), None, 0, false, Some((part, whole.clone())));
+    rounds("while keeping");
+    assert!(whole.is_file(), "kept on the way round");
+    engine.play(whole.to_string_lossy().into_owned(), None, 0, false);
+    rounds("from the kept file");
+
+    engine.set_levels(Levels { looping: false, ..levels });
+    let generation = engine.play(whole.to_string_lossy().into_owned(), None, 0, false);
+    match receiver.recv_timeout(Duration::from_secs(15)).expect("a song played to its end says so") {
+        EngineEvent::Ended { generation: g, error, at_ms } => {
+            println!("ended at {at_ms} ms, error {error:?}");
+            assert_eq!(g, generation);
+            assert!(error.is_none(), "finished, not failed: {error:?}");
+        }
+    }
+    assert_eq!(engine.state().status, Status::Idle);
+    let _ = std::fs::remove_dir_all(&folder);
+}
