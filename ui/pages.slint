@@ -159,12 +159,22 @@ export component SearchPage inherits Page {
                 { name: "radio", text: "Radio", icon: Icons.radio },
                 { name: "artists", text: "Artists", icon: Icons.person },
                 { name: "playlists", text: "Playlists", icon: Icons.queue },
+                { name: "lyrics", text: "Lyrics", icon: Icons.lyrics },
             ]: SecondaryButton {
                 text: option.text;
                 icon: option.icon;
                 active: root.kind == option.name;
                 clicked => {
                     Bridge.act("search-kind", option.name);
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            // The song playing nearby, from the microphone: it comes back as this page's first song.
+            SecondaryButton {
+                text: "Song Find";
+                icon: Icons.search;
+                clicked => {
+                    Bridge.act("song-find", "");
                 }
             }
         }

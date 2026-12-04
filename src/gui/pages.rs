@@ -693,6 +693,13 @@ fn search(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<A
         ui.label(RichText::new("Search").font(theme::bold(28.0)).color(palette.text));
         ui.add_space(10.0);
         super::radio::kind_picker(ui, app, false, actions);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let label = if app.song_finding { "Listening…" } else { "Song Find" };
+            let button = ui.add_enabled(!app.song_finding, egui::Button::new(RichText::new(label).color(palette.text)));
+            if button.on_hover_text("Find the song playing near you, from the microphone").clicked() {
+                actions.push(Action::SongFind);
+            }
+        });
     });
     ui.add_space(10.0);
     let radio = app.search_kind == super::SearchKind::Radio;
@@ -710,6 +717,8 @@ fn search(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<A
                     "An artist's name — !sc, !ytm, !yt, !all for where"
                 } else if app.search_kind == super::SearchKind::Playlists {
                     "A playlist's name or a mood: “lofi”, “gym”, “90s hits”"
+                } else if app.search_kind == super::SearchKind::Lyrics {
+                    "A line of the words: “waiting in a car, waiting for a ride in the dark”"
                 } else {
                     "Songs, artists, or a YouTube or SoundCloud link — !sc, !ytm, !yt, !all"
                 };
@@ -2763,6 +2772,11 @@ fn now_playing_cover(ui: &mut egui::Ui, app: &App, track: &Track, side: f32, sty
     use crate::looks::CoverStyle;
     let palette = app.palette;
     let side = (side * app.settings.looks.cover_size.scale()).round();
+    // The visualiser button's view: the sound where the cover was, in the style chosen in Settings.
+    if app.visualiser_open {
+        visualiser(ui, app, side, side, app.engine.state().analysis.as_ref());
+        return;
+    }
     let url = track.artwork_url.as_deref();
     match style {
         CoverStyle::Rounded => {
@@ -2864,10 +2878,15 @@ fn now_playing_controls(ui: &mut egui::Ui, app: &App, track: &Track, width: f32,
     ui.add_space(64.0);
     if app.settings.visualiser {
         if centred {
-            ui.allocate_ui_with_layout(vec2(ui.available_width(), 90.0), Layout::top_down(Align::Center), |ui| visualiser(ui, app, width.min(460.0), state.analysis.as_ref()));
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 90.0), Layout::top_down(Align::Center), |ui| visualiser(ui, app, width.min(460.0), 90.0, state.analysis.as_ref()));
         } else {
-            visualiser(ui, app, width, state.analysis.as_ref());
+            visualiser(ui, app, width, 90.0, state.analysis.as_ref());
         }
+    }
+    let palette = app.palette;
+    let label = if app.visualiser_open { "🖼  Show the cover" } else { "📊  Visualiser" };
+    if secondary(ui, &palette, label).on_hover_text("The visualiser, large, where the cover is").clicked() {
+        actions.push(Action::ToggleBigVisualiser);
     }
 }
 
@@ -2950,13 +2969,13 @@ fn up_next(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
 
 /// Ten bars, one an octave, rising and falling with the sound -- or left and right as a level meter -- from
 /// what mpv measured, eased so it moves rather than flickers.
-fn visualiser(ui: &mut egui::Ui, app: &App, width: f32, analysis: Option<&crate::audio::Analysis>) {
+fn visualiser(ui: &mut egui::Ui, app: &App, width: f32, height: f32, analysis: Option<&crate::audio::Analysis>) {
     if app.settings.looks.visualiser == crate::looks::VisualiserStyle::LevelMeter {
         level_meter(ui, app, width, analysis);
         return;
     }
     let palette = app.palette;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 90.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     let bands = analysis.map(|a| a.bands.clone()).unwrap_or_default();
     let count = 10;

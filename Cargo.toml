@@ -1,6 +1,6 @@
 [package]
 name = "noctorium"
-version = "0.52.1"
+version = "0.53.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Noctorium, the music player for YouTube Music and SoundCloud, written in Rust"
@@ -67,6 +67,12 @@ keyring = "4"
 regex = "1"
 # The hour on the listener's own clock, for the greeting.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Song Find: the microphone, and Shazam's fingerprint of it.
+cpal = "0.18"
+rustfft = "6"
+crc32fast = "1"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
 
 # Noctorium's icon in the tray, for while the window is closed and the music is not. Windows and the Mac;
 # on Linux it would need GTK's development files to build, and desktops there vary in whether they show one.

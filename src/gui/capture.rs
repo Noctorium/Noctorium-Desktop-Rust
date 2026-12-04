@@ -181,6 +181,7 @@ fn open(step: &str, app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
         "music" => return actions.push(Action::SetSearchKind(super::SearchKind::Music)),
         "artists" => return actions.push(Action::SetSearchKind(super::SearchKind::Artists)),
         "playlists" => return actions.push(Action::SetSearchKind(super::SearchKind::Playlists)),
+        "lyrics" => return actions.push(Action::SetSearchKind(super::SearchKind::Lyrics)),
         "ctrlf" => return actions.push(Action::ToggleSearchKind),
         "playstation" => {
             if let Some(station) = app.radio.stations.first() {

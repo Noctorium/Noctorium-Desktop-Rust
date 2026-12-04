@@ -585,6 +585,7 @@ impl Ui {
             SearchKind::Radio => "radio",
             SearchKind::Artists => "artists",
             SearchKind::Playlists => "playlists",
+            SearchKind::Lyrics => "lyrics",
         }.into());
         if self.app.search_kind == SearchKind::Playlists {
             let (loading, error, found) = match &self.app.search.playlists {
@@ -975,10 +976,12 @@ impl Ui {
                 Some(artist) => Action::OpenArtist(artist),
                 None => return,
             },
+            "song-find" => Action::SongFind,
             "search-kind" => Action::SetSearchKind(match argument {
                 "radio" => SearchKind::Radio,
                 "artists" => SearchKind::Artists,
                 "playlists" => SearchKind::Playlists,
+                "lyrics" => SearchKind::Lyrics,
                 _ => SearchKind::Music,
             }),
             "like-current" => match current() {

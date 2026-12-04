@@ -22,10 +22,12 @@ pub enum SearchKind {
     Artists,
     /// Playlists by name, from YouTube Music and SoundCloud, each opening as a playlist does.
     Playlists,
+    /// A line of a song's words: YouTube Music's song search finds songs by their lyrics too.
+    Lyrics,
 }
 
 impl SearchKind {
-    pub const ALL: [SearchKind; 4] = [SearchKind::Music, SearchKind::Radio, SearchKind::Artists, SearchKind::Playlists];
+    pub const ALL: [SearchKind; 5] = [SearchKind::Music, SearchKind::Radio, SearchKind::Artists, SearchKind::Playlists, SearchKind::Lyrics];
 
     pub fn display_name(self) -> &'static str {
         match self {
@@ -33,6 +35,7 @@ impl SearchKind {
             SearchKind::Radio => "Radio",
             SearchKind::Artists => "Artists",
             SearchKind::Playlists => "Playlists",
+            SearchKind::Lyrics => "Lyrics",
         }
     }
 
@@ -43,16 +46,18 @@ impl SearchKind {
             SearchKind::Radio => "Live stations from every country",
             SearchKind::Artists => "Artists, each opening their page on their service",
             SearchKind::Playlists => "Playlists from YouTube Music and SoundCloud",
+            SearchKind::Lyrics => "A line of the words, and YouTube Music finds the song",
         }
     }
 
-    /// Music, Radio, Artists, Playlists and round again.
+    /// Music, Radio, Artists, Playlists, Lyrics and round again.
     pub fn other(self) -> SearchKind {
         match self {
             SearchKind::Music => SearchKind::Radio,
             SearchKind::Radio => SearchKind::Artists,
             SearchKind::Artists => SearchKind::Playlists,
-            SearchKind::Playlists => SearchKind::Music,
+            SearchKind::Playlists => SearchKind::Lyrics,
+            SearchKind::Lyrics => SearchKind::Music,
         }
     }
 }
@@ -147,6 +152,18 @@ fn paint_kind(painter: &Painter, rect: Rect, kind: SearchKind, colour: Color32) 
         SearchKind::Radio => paint_radio(painter, rect, colour),
         SearchKind::Artists => paint_person(painter, rect, colour),
         SearchKind::Playlists => paint_list(painter, rect, colour),
+        SearchKind::Lyrics => paint_quote(painter, rect, colour),
+    }
+}
+
+/// Two quote marks, for Lyrics.
+fn paint_quote(painter: &Painter, rect: Rect, colour: Color32) {
+    let side = rect.width().min(rect.height());
+    let stroke = Stroke::new((side * 0.12).max(1.5), colour);
+    for x in [-0.2_f32, 0.2] {
+        let top = rect.center() + vec2(side * x, -side * 0.2);
+        painter.circle_filled(top, side * 0.13, colour);
+        painter.line_segment([top + vec2(side * 0.1, 0.0), top + vec2(-side * 0.04, side * 0.36)], stroke);
     }
 }
 
@@ -386,7 +403,8 @@ pub fn quick_footer(kind: SearchKind, blank: bool) -> String {
     match (kind, blank) {
         (SearchKind::Radio, _) => format!("↑↓ choose  ·  Enter tune in  ·  {command}+F again for Artists  ·  Esc close"),
         (SearchKind::Artists, _) => format!("Enter lists the artists on Search  ·  {command}+F again for Playlists  ·  Esc close"),
-        (SearchKind::Playlists, _) => format!("Enter lists the playlists on Search  ·  {command}+F again for Music  ·  Esc close"),
+        (SearchKind::Playlists, _) => format!("Enter lists the playlists on Search  ·  {command}+F again for Lyrics  ·  Esc close"),
+        (SearchKind::Lyrics, _) => format!("↑↓ choose  ·  Enter play  ·  a line of the words  ·  {command}+F again for Music  ·  Esc close"),
         (SearchKind::Music, true) => format!("{command}+F again for Radio  ·  start or end with !ytm, !sc or !yt for one service"),
         (SearchKind::Music, false) => format!("↑↓ choose  ·  Enter play  ·  {command}+F again for Radio  ·  Esc close"),
     }
@@ -409,7 +427,8 @@ mod tests {
         assert_eq!(SearchKind::Music.other(), SearchKind::Radio);
         assert_eq!(SearchKind::Radio.other(), SearchKind::Artists);
         assert_eq!(SearchKind::Artists.other(), SearchKind::Playlists);
-        assert_eq!(SearchKind::Playlists.other(), SearchKind::Music);
+        assert_eq!(SearchKind::Playlists.other(), SearchKind::Lyrics);
+        assert_eq!(SearchKind::Lyrics.other(), SearchKind::Music);
     }
 
     #[test]

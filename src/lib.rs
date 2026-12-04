@@ -25,6 +25,7 @@ pub mod looks;
 pub mod morelooks;
 pub mod moods;
 pub mod songcache;
+pub mod songfind;
 pub mod lyrics;
 pub mod marks;
 pub mod matching;

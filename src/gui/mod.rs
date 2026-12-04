@@ -348,6 +348,10 @@ pub enum Action {
     SetSearchKind(SearchKind),
     /// Music to Radio and back: what Ctrl+F does a second time, in the quick search bar.
     ToggleSearchKind,
+    /// Song Find: the microphone for twelve seconds, and the song Shazam names searched for. See [`crate::songfind`].
+    SongFind,
+    /// The visualiser large over Now playing's cover, or the cover again.
+    ToggleBigVisualiser,
     /// The country radio is looked for in, by its ISO code; None for the whole world.
     SetRadioCountry(Option<String>),
     /// A station picked from the radio search: played on its own, with nothing queued after a stream that does not end.
@@ -448,6 +452,8 @@ pub enum Event {
     /// A mood's or an artist's radio, its songs found.
     RadioFound { name: String, result: Result<Vec<Track>, String> },
     Stations { id: u64, result: Result<Vec<Track>, String> },
+    SongFound(Result<Option<crate::songfind::FoundSong>, String>),
+    TikTok(Result<crate::songfind::tiktok::Outcome, String>),
     RadioCountries(Result<Vec<crate::radio::RadioCountry>, String>),
     Lyrics { key: String, result: Result<Option<Lyrics>, String> },
     Enriched(Track),
@@ -718,6 +724,10 @@ pub struct App {
     /// Songs or radio stations: Music unless the listener picks Radio, and Music again each time Noctorium
     /// starts -- a search box that had quietly stayed on radio would read as every service having gone quiet.
     pub search_kind: SearchKind,
+    /// Song Find is listening or asking Shazam, so its button does not start a second.
+    pub song_finding: bool,
+    /// The visualiser button's view: the sound large where Now playing's cover was.
+    pub visualiser_open: bool,
     radio_browser: crate::radio::RadioBrowser,
     /// The country radio stations are looked for in, as an ISO code; None for the whole world.
     pub radio_country: Option<String>,
@@ -1032,6 +1042,8 @@ impl App {
             search: SearchState::default(),
             setup_step: crate::setup::Step::Welcome,
             search_kind: SearchKind::Music,
+            song_finding: false,
+            visualiser_open: false,
             radio_browser: crate::radio::RadioBrowser::default(),
             radio_country: None,
             radio_countries: Vec::new(),
@@ -1364,7 +1376,9 @@ impl App {
             return;
         }
         let parsed = bangs::parse(&text);
-        let mode = parsed.mode().unwrap_or(self.settings.search_mode);
+        // A line of the words is YouTube Music's to find, whatever service is chosen.
+        let lyrics = self.search_kind == SearchKind::Lyrics;
+        let mode = if lyrics { SearchMode::YoutubeMusic } else { parsed.mode().unwrap_or(self.settings.search_mode) };
         if !mode.offered_here() {
             self.toast(
                 format!("{} needs a sign-in this version does not have yet. Try !ytm or !sc.", mode.display_name()),
@@ -1450,6 +1464,12 @@ impl App {
     }
 
     fn open_link(&mut self, url: String) {
+        if let Some(link) = crate::songfind::tiktok::find_link(&url) {
+            self.toast("Finding the TikTok's song…", false);
+            let (backend, mpv, folder) = (self.backend.clone(), self.mpv.path.clone(), self.downloads.folder().map(std::path::Path::to_path_buf));
+            self.spawn(move || Event::TikTok(crate::songfind::tiktok::find(&link, &backend, mpv.as_deref(), folder.as_deref())));
+            return;
+        }
         if crate::sharelink::is_link(&url) {
             // A playlist somebody sent: all of it is in the link, so it opens at once.
             let url: String = url.chars().filter(|c| !c.is_whitespace()).collect();
@@ -1634,7 +1654,7 @@ impl App {
     // ---- playback ---------------------------------------------------------------------------------
 
     fn levels(&self) -> Levels {
-        let mut levels = levels_for(&self.settings, self.queue.repeat, self.page == Page::NowPlaying && self.settings.visualiser);
+        let mut levels = levels_for(&self.settings, self.queue.repeat, self.page == Page::NowPlaying && (self.settings.visualiser || self.visualiser_open));
         levels.volume *= self.sleep_fade;
         levels
     }
@@ -1894,7 +1914,7 @@ impl App {
             return;
         }
         let parsed = bangs::parse(&text);
-        let chosen = parsed.mode().filter(|m| m.offered_here()).unwrap_or(mode);
+        let chosen = if kind == SearchKind::Lyrics { SearchMode::YoutubeMusic } else { parsed.mode().filter(|m| m.offered_here()).unwrap_or(mode) };
         let provider = crate::services::provider_for(chosen).first().copied().unwrap_or(ProviderType::YoutubeMusic);
         let (backend, matches) = (self.backend.clone(), self.matches.clone());
         self.spawn(move || Event::QuickResults {
@@ -2747,6 +2767,45 @@ impl App {
                 if id == self.search.id {
                     self.search.playlists = Some(result);
                 }
+            }
+            // The song found is searched for as Music, so it is the first song on Search, to play or queue.
+            Event::SongFound(result) => {
+                self.song_finding = false;
+                match result {
+                    Ok(Some(song)) => {
+                        self.toast(format!("Song Find: {} by {}", song.title, song.artist), false);
+                        self.search_kind = SearchKind::Music;
+                        self.inputs.search = format!("{} {}", song.artist, song.title).trim().to_string();
+                        self.run_search();
+                    }
+                    Ok(None) => self.toast("Song Find: no song was recognised. Try again closer to the music.", true),
+                    Err(why) => self.toast(why, true),
+                }
+            }
+            // The song, or the sound nobody knew (kept as a download, named by its caption), goes into "From TikTok".
+            Event::TikTok(result) => {
+                let track = match result {
+                    Ok(crate::songfind::tiktok::Outcome::Song(track)) => track,
+                    Ok(crate::songfind::tiktok::Outcome::Kept(kept)) => {
+                        let track = kept.track.clone();
+                        self.downloads.add(kept);
+                        track
+                    }
+                    Err(why) => return self.toast(why, true),
+                };
+                let from = crate::songfind::tiktok::FROM_TIKTOK;
+                if !self.library.playlists.iter().any(|p| p.title == from && p.smart.is_none()) {
+                    self.library.playlists.push(LocalPlaylist::create(from, store::now_seconds()));
+                }
+                let playlist = self.library.playlists.iter_mut().find(|p| p.title == from && p.smart.is_none()).unwrap();
+                if !playlist.tracks.iter().any(|t| t.queue_key() == track.queue_key()) {
+                    playlist.tracks.push(track.clone());
+                    playlist.touch();
+                }
+                let id = playlist.id.clone();
+                self.playlists_changed();
+                self.toast(format!("“{}” is in {from}", track.title), false);
+                self.open(Page::Playlist(id));
             }
             Event::ArtistExtras { key, extras } => {
                 self.artist_extras.insert(key, extras);
@@ -4355,6 +4414,10 @@ impl App {
                 self.settings.visualiser = on;
                 self.apply_levels();
             }
+            Action::ToggleBigVisualiser => {
+                self.visualiser_open = !self.visualiser_open;
+                self.engine.set_levels(self.levels());
+            }
             Action::SetSponsorBlock(on) => {
                 self.settings.sponsorblock = on;
                 if !on {
@@ -4881,6 +4944,13 @@ impl App {
             Action::SetSearchKind(kind) => self.set_search_kind(kind),
             Action::CaptureMenu(menu) => self.capture_menu = menu,
             Action::ToggleSearchKind => self.set_search_kind(self.search_kind.other()),
+            Action::SongFind => {
+                if !self.song_finding {
+                    self.song_finding = true;
+                    self.toast(format!("Song Find is listening for {} seconds…", crate::songfind::SECONDS), false);
+                    self.spawn(|| Event::SongFound(crate::songfind::record_microphone().and_then(|samples| crate::songfind::identify(&samples))));
+                }
+            }
             Action::SetRadioCountry(code) => {
                 if self.radio_country != code {
                     self.radio_country = code;
@@ -5345,7 +5415,7 @@ impl App {
         self.toasts.retain(|t| t.at.elapsed() < Duration::from_secs(if t.error { 7 } else { 3 }));
         let state = self.engine.state();
         if matches!(state.status, Status::Playing | Status::Loading) || self.resolving.is_some() || !self.toasts.is_empty() {
-            let pace = if self.page == Page::NowPlaying && self.settings.visualiser && state.status == Status::Playing { 33 } else { 200 };
+            let pace = if self.page == Page::NowPlaying && (self.settings.visualiser || self.visualiser_open) && state.status == Status::Playing { 33 } else { 200 };
             self.host.wake_after(Duration::from_millis(pace));
         }
     }
