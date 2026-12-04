@@ -65,6 +65,9 @@ pub struct Settings {
     /// so settings from before there was a setup read as done and an update never shows it; only a first start, with
     /// no settings file at all, begins with it false ([`load_settings`]), and being saved so it stays until finished.
     pub setup_done: bool,
+    /// Artists and moods (by label) chosen in the setup, as Base's `Taste`: the first mix is made from them.
+    pub taste_artists: Vec<String>,
+    pub taste_moods: Vec<String>,
     /// A [`crate::theme::ThemePreset`] by the name Kotlin saves it under, `NOCTORIUM_NIGHT`.
     pub theme: String,
     pub volume: f32,
@@ -229,7 +232,9 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             setup_done: true,
-            theme: "NOCTORIUM_NIGHT".into(),
+            taste_artists: Vec::new(),
+            taste_moods: Vec::new(),
+            theme:"NOCTORIUM_NIGHT".into(),
             volume: 0.72,
             muted: false,
             speed: 1.0,

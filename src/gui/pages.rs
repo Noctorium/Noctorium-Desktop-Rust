@@ -87,10 +87,11 @@ pub fn rail(app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
 }
 
 /// The first-time setup, over the whole window: the steps of [`crate::setup`], each with Back, Next and "Skip setup".
-pub fn first_time_setup(app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
-    use crate::setup::{Step, SEARCH_MODES, THEMES};
+pub fn first_time_setup(app: &App, ctx: &egui::Context, inputs: &mut Inputs, actions: &mut Vec<Action>) {
+    use crate::setup::{Step, SEARCH_MODES, SOUND, THEMES};
     let palette = app.palette;
     let step = app.setup_step;
+    let quick = app.setup_quick;
     egui::CentralPanel::default().frame(egui::Frame::new().fill(palette.page).inner_margin(egui::Margin::same(24))).show(ctx, |ui| {
         let width = ui.available_width().min(640.0);
         let side = ((ui.available_width() - width) / 2.0).max(0.0);
@@ -101,10 +102,12 @@ pub fn first_time_setup(app: &App, ctx: &egui::Context, actions: &mut Vec<Action
                 ui.set_width(width);
                 // Where it is in the steps, as dots, and the way out of all of them.
                 ui.horizontal(|ui| {
-                    for s in Step::ALL {
-                        let size = if s == step { vec2(22.0, 8.0) } else { vec2(8.0, 8.0) };
+                    let path = Step::path(quick && Step::QUICK.contains(&step));
+                    let at = step.index(quick);
+                    for (n, s) in path.iter().enumerate() {
+                        let size = if *s == step { vec2(22.0, 8.0) } else { vec2(8.0, 8.0) };
                         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                        let colour = if s.index() <= step.index() { palette.accent } else { palette.faint.gamma_multiply(0.5) };
+                        let colour = if n <= at { palette.accent } else { palette.faint.gamma_multiply(0.5) };
                         ui.painter().rect_filled(rect, egui::CornerRadius::same(4), colour);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -115,7 +118,7 @@ pub fn first_time_setup(app: &App, ctx: &egui::Context, actions: &mut Vec<Action
                 });
                 ui.add_space(30.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new(step.progress().to_uppercase()).font(theme::bold(12.0)).color(palette.accent));
+                    ui.label(RichText::new(step.progress(quick).to_uppercase()).font(theme::bold(12.0)).color(palette.accent));
                     ui.add_space(6.0);
                     ui.label(RichText::new(step.title()).font(theme::bold(32.0)).color(palette.text));
                     ui.add_space(8.0);
@@ -123,7 +126,7 @@ pub fn first_time_setup(app: &App, ctx: &egui::Context, actions: &mut Vec<Action
                 });
                 ui.add_space(24.0);
                 match step {
-                    Step::Welcome | Step::Done => {}
+                    Step::Welcome => {}
                     Step::Look => {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
@@ -157,6 +160,63 @@ pub fn first_time_setup(app: &App, ctx: &egui::Context, actions: &mut Vec<Action
                             }
                         });
                     }
+                    Step::Taste => {
+                        ui.horizontal_wrapped(|ui| {
+                            for (label, _) in crate::moods::MOODS {
+                                let on = app.settings.taste_moods.iter().any(|m| m == label);
+                                if ui.selectable_label(on, RichText::new(label).font(theme::regular(15.0))).clicked() {
+                                    let mut settings = app.settings.clone();
+                                    crate::setup::toggle_mood(&mut settings.taste_moods, label);
+                                    actions.push(Action::SetSettings(Box::new(settings)));
+                                }
+                            }
+                        });
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            let field = ui.add(egui::TextEdit::singleline(&mut inputs.setup_artist).hint_text("An artist you love").desired_width(260.0));
+                            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            if (secondary(ui, &palette, "Add").clicked() || enter) && !inputs.setup_artist.trim().is_empty() {
+                                let mut settings = app.settings.clone();
+                                crate::setup::toggle_artist(&mut settings.taste_artists, &std::mem::take(&mut inputs.setup_artist));
+                                actions.push(Action::SetSettings(Box::new(settings)));
+                                field.request_focus();
+                            }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            for artist in &app.settings.taste_artists {
+                                if ui.selectable_label(true, RichText::new(format!("{artist}  \u{2715}")).font(theme::regular(14.0))).clicked() {
+                                    let mut settings = app.settings.clone();
+                                    crate::setup::toggle_artist(&mut settings.taste_artists, artist);
+                                    actions.push(Action::SetSettings(Box::new(settings)));
+                                }
+                            }
+                        });
+                    }
+                    Step::Bring => {
+                        ui.vertical_centered(|ui| {
+                            if secondary(ui, &palette, "Sign in now \u{2014} YouTube Music, SoundCloud, Spotify and more").clicked() {
+                                actions.push(Action::FinishSetup(Some(Page::Services)));
+                            }
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Opens Services; the setup is done either way.").color(palette.faint));
+                        });
+                    }
+                    Step::Sound => {
+                        for (title, about, seconds) in SOUND {
+                            let chosen = app.settings.crossfade_seconds == seconds;
+                            if ui.radio(chosen, RichText::new(title).font(theme::bold(15.0))).clicked() && !chosen {
+                                let mut settings = app.settings.clone();
+                                settings.crossfade_seconds = seconds;
+                                actions.push(Action::SetSettings(Box::new(settings)));
+                            }
+                            ui.label(RichText::new(about).color(palette.subtext));
+                            ui.add_space(8.0);
+                        }
+                        let mut on = app.settings.autoplay;
+                        if ui.checkbox(&mut on, RichText::new("Autoplay: songs like the last one, when the queue runs out").font(theme::regular(15.0))).changed() {
+                            actions.push(Action::SetAutoplay(on));
+                        }
+                    }
                     Step::Search => {
                         ui.horizontal_wrapped(|ui| {
                             for mode in SEARCH_MODES {
@@ -167,40 +227,46 @@ pub fn first_time_setup(app: &App, ctx: &egui::Context, actions: &mut Vec<Action
                             }
                         });
                     }
-                    Step::Listening => {
-                        let mut on = app.settings.autoplay;
-                        if ui.checkbox(&mut on, RichText::new("Autoplay: songs like the last one, when the queue runs out").font(theme::regular(15.0))).changed() {
-                            actions.push(Action::SetAutoplay(on));
+                    Step::Done => {
+                        let taste: Vec<&str> = app.settings.taste_artists.iter().chain(&app.settings.taste_moods).map(String::as_str).collect();
+                        if !taste.is_empty() {
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new(format!("Made from: {}", taste.join(", "))).color(palette.subtext));
+                            });
                         }
-                    }
-                    Step::Accounts => {
-                        ui.vertical_centered(|ui| {
-                            if secondary(ui, &palette, "Sign in now \u{2014} YouTube Music, SoundCloud, Spotify and more").clicked() {
-                                actions.push(Action::FinishSetup(Some(Page::Services)));
-                            }
-                            ui.add_space(4.0);
-                            ui.label(RichText::new("Opens Services; the setup is done either way.").color(palette.faint));
-                        });
                     }
                 }
                 ui.add_space(30.0);
                 ui.horizontal(|ui| {
-                    if let Some(back) = step.previous() {
+                    if let Some(back) = step.previous(quick) {
                         if secondary(ui, &palette, "Back").clicked() {
                             actions.push(Action::SetupStep(back));
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let text = match step {
-                            Step::Welcome => "Get started",
-                            Step::Done => "Start listening",
-                            _ => "Next",
-                        };
-                        if primary(ui, &palette, text).clicked() {
-                            actions.push(match step.next() {
-                                Some(next) => Action::SetupStep(next),
-                                None => Action::FinishSetup(None),
-                            });
+                        match step {
+                            Step::Welcome => {
+                                if primary(ui, &palette, "Quick start").clicked() {
+                                    actions.push(Action::SetupPath(true));
+                                }
+                                if secondary(ui, &palette, "Set it up my way").clicked() {
+                                    actions.push(Action::SetupPath(false));
+                                }
+                            }
+                            Step::Done => {
+                                let empty = app.settings.taste_artists.is_empty() && app.settings.taste_moods.is_empty();
+                                if primary(ui, &palette, if empty { "Start listening" } else { "Play my first mix" }).clicked() {
+                                    actions.push(Action::FirstMix);
+                                }
+                            }
+                            _ => {
+                                if primary(ui, &palette, "Next").clicked() {
+                                    actions.push(match step.next(quick) {
+                                        Some(next) => Action::SetupStep(next),
+                                        None => Action::FinishSetup(None),
+                                    });
+                                }
+                            }
                         }
                     });
                 });
@@ -3397,6 +3463,33 @@ fn together_card(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mu
                 if ui.checkbox(&mut everyone, "Everyone can play, pause and skip").changed() {
                     actions.push(Action::RoomForEveryone(everyone));
                 }
+                let mut party = view.room.party;
+                if ui.checkbox(&mut party, "Party: guests add songs from their phone's browser, no app or account").changed() {
+                    actions.push(Action::RoomParty(party));
+                }
+            }
+            if view.room.party {
+                let link = crate::together::party_link(&view.code);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if let Some((width, dark)) = crate::together::qr_modules(&link) {
+                        // Dark on light whatever the theme, as a phone's camera reads best.
+                        let cell = (150.0 / width as f32).floor().max(2.0);
+                        let (rect, _) = ui.allocate_exact_size(vec2(cell * width as f32, cell * width as f32), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, egui::Color32::WHITE);
+                        for (at, _) in dark.iter().enumerate().filter(|(_, d)| **d) {
+                            let min = rect.min + vec2((at % width) as f32 * cell, (at / width) as f32 * cell);
+                            ui.painter().rect_filled(egui::Rect::from_min_size(min, vec2(cell, cell)), egui::CornerRadius::ZERO, egui::Color32::BLACK);
+                        }
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Scan to add songs").font(theme::bold(14.0)).color(palette.text));
+                        ui.label(RichText::new(link.trim_start_matches("https://")).color(palette.subtext));
+                        if secondary(ui, &palette, "Copy the party link").clicked() {
+                            actions.push(Action::Copy(link.clone()));
+                        }
+                    });
+                });
             }
         } else if app.account.is_none() {
             ui.label(RichText::new("Rooms are for people with a Noctorium account. Sign in under Settings to make or join one.").color(palette.faint));

@@ -890,6 +890,10 @@ export struct RoomState {
     members: string,
     host: bool,
     everyone: bool,
+    party: bool,
+    /// The party's page while there is one, without its https://, and its QR code.
+    party-link: string,
+    party-qr: image,
 }
 
 /// Connect: so far, Listen Together alone.
@@ -973,6 +977,39 @@ export component ConnectPage inherits Page {
                     active: !root.room.everyone;
                     clicked => {
                         Bridge.act("room-everyone", "off");
+                    }
+                }
+                SecondaryButton {
+                    text: root.room.party ? "Party is on" : "Start a party";
+                    active: root.room.party;
+                    clicked => {
+                        Bridge.act("room-party", root.room.party ? "off" : "on");
+                    }
+                }
+            }
+            // A party's page, for guests to scan: dark on light whatever the theme, as a phone's camera reads best.
+            if root.room.party-link != "": HorizontalLayout {
+                alignment: start;
+                spacing: 14px;
+                Image {
+                    source: root.room.party-qr;
+                    width: 150px;
+                    height: 150px;
+                    image-rendering: pixelated;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text {
+                        text: "Scan to add songs";
+                        color: Theme.p.text;
+                        font-size: 14px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: root.room.party-link;
+                        color: Theme.p.subtext;
+                        font-size: 13px;
                     }
                 }
             }

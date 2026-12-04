@@ -320,6 +320,7 @@ impl Ui {
         app.settings.theme.hash(&mut h);
         // The first-time setup: whether it is shown, its step, and what its steps choose.
         (app.settings.setup_done, format!("{:?}", app.setup_step), app.settings.autoplay, format!("{:?}", app.settings.search_mode)).hash(&mut h);
+        (app.setup_quick, &app.settings.taste_artists, &app.settings.taste_moods, app.settings.crossfade_seconds).hash(&mut h);
         app.settings.profile_name.hash(&mut h);
         format!("{:?}", app.settings.looks.hidden_pages).hash(&mut h);
         app.queue.current_index.hash(&mut h);
@@ -545,6 +546,8 @@ impl Ui {
     fn build_setup(&mut self, window: &AppWindow) {
         use crate::setup::{Step, THEMES};
         let step = self.app.setup_step;
+        let quick = self.app.setup_quick;
+        let settings = &self.app.settings;
         let colour = |v: u32| slint::Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8);
         let themes: Vec<SetupTheme> = THEMES
             .iter()
@@ -563,11 +566,34 @@ impl Ui {
         window.set_setup(SetupState {
             shown: !self.app.settings.setup_done,
             step: format!("{step:?}").to_lowercase().into(),
-            progress: step.progress().to_uppercase().into(),
+            progress: step.progress(quick).to_uppercase().into(),
             title: step.title().into(),
             about: step.about().into(),
-            index: step.index() as i32,
-            count: Step::ALL.len() as i32,
+            index: step.index(quick) as i32,
+            count: Step::path(quick && Step::QUICK.contains(&step)).len() as i32,
+            moods: model(
+                crate::moods::MOODS
+                    .iter()
+                    .map(|(label, _)| SetupChoice { key: (*label).into(), text: (*label).into(), about: "".into(), on: settings.taste_moods.iter().any(|m| m == label) })
+                    .collect(),
+            ),
+            artists: model(settings.taste_artists.iter().map(|a| SharedString::from(a.as_str())).collect()),
+            sound: model(
+                crate::setup::SOUND
+                    .iter()
+                    .map(|(title, about, seconds)| SetupChoice { key: seconds.to_string().into(), text: (*title).into(), about: (*about).into(), on: settings.crossfade_seconds == *seconds })
+                    .collect(),
+            ),
+            made_from: {
+                let taste: Vec<&str> = settings.taste_artists.iter().chain(&settings.taste_moods).map(String::as_str).collect();
+                if taste.is_empty() { SharedString::new() } else { format!("Made from: {}", taste.join(", ")).into() }
+            },
+            next_text: match step {
+                Step::Done if settings.taste_artists.is_empty() && settings.taste_moods.is_empty() => "Start listening",
+                Step::Done => "Play my first mix",
+                _ => "Next",
+            }
+            .into(),
             themes: model(themes),
             search_mode: match self.app.settings.search_mode {
                 crate::bangs::SearchMode::Hybrid => "hybrid",
@@ -860,6 +886,9 @@ impl Ui {
             members: members.join(", ").into(),
             host: view.is_some_and(|v| v.room.host_id == app.together_me),
             everyone: view.is_some_and(|v| v.room.everyone),
+            party: view.is_some_and(|v| v.room.party),
+            party_link: view.filter(|v| v.room.party).map(|v| crate::together::party_link(&v.code).trim_start_matches("https://").to_string()).unwrap_or_default().into(),
+            party_qr: view.filter(|v| v.room.party).and_then(|v| qr_image(&crate::together::party_link(&v.code))).unwrap_or_default(),
         }
     }
 
@@ -1006,19 +1035,35 @@ impl Ui {
                 return self.refresh(false);
             }
             "setup" => {
-                let step = self.app.setup_step;
+                let (step, quick) = (self.app.setup_step, self.app.setup_quick);
                 match argument {
                     "skip" => Action::FinishSetup(None),
                     "accounts" => Action::FinishSetup(Some(Page::Services)),
-                    "back" => match step.previous() {
+                    "quick" => Action::SetupPath(true),
+                    "my-way" => Action::SetupPath(false),
+                    "back" => match step.previous(quick) {
                         Some(back) => Action::SetupStep(back),
                         None => return,
                     },
-                    _ => match step.next() {
+                    _ => match step.next(quick) {
                         Some(next) => Action::SetupStep(next),
-                        None => Action::FinishSetup(None),
+                        None => Action::FirstMix,
                     },
                 }
+            }
+            "setup-mood" | "setup-artist" => {
+                let mut settings = self.app.settings.clone();
+                if what == "setup-mood" {
+                    crate::setup::toggle_mood(&mut settings.taste_moods, argument);
+                } else {
+                    crate::setup::toggle_artist(&mut settings.taste_artists, argument);
+                }
+                Action::SetSettings(Box::new(settings))
+            }
+            "setup-sound" => {
+                let mut settings = self.app.settings.clone();
+                settings.crossfade_seconds = argument.parse().unwrap_or(0);
+                Action::SetSettings(Box::new(settings))
             }
             "setup-search" => Action::SetSearchMode(match argument {
                 "hybrid" => crate::bangs::SearchMode::Hybrid,
@@ -1034,6 +1079,7 @@ impl Ui {
             "room-join" => Action::JoinRoom(argument.to_string()),
             "room-leave" => Action::LeaveRoom,
             "room-everyone" => Action::RoomForEveryone(argument == "on"),
+            "room-party" => Action::RoomParty(argument == "on"),
             "room-copy" => match &self.app.together_view {
                 Some(view) => Action::Copy(format!("{}/{}", crate::together::listen_url(), view.code)),
                 None => return,
@@ -1400,4 +1446,18 @@ mod tests {
         assert_eq!(rail_name(&Page::Remote("https://a".into())), "remote:https://a");
         assert_eq!(not_yet_name(&Page::Services), "Services");
     }
+}
+
+/// [`text`] as a QR code picture, four pixels a module, black on white.
+fn qr_image(text: &str) -> Option<Image> {
+    let (width, dark) = crate::together::qr_modules(text)?;
+    let scale = 4;
+    let side = (width * scale) as u32;
+    let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(side, side);
+    for (at, pixel) in pixels.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (at % (width * scale) / scale, at / (width * scale) / scale);
+        let v = if dark[y * width + x] { 0 } else { 255 };
+        *pixel = Rgba8Pixel { r: v, g: v, b: v, a: 255 };
+    }
+    Some(Image::from_rgba8(pixels))
 }

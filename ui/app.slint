@@ -3,7 +3,7 @@
 // (src/gui/slint_ui.rs) and hears back through Bridge.
 
 import { Theme, Bridge, Icons, Palette } from "theme.slint";
-import { TrackItem, Shelf, Icon, IconButton, PlayButton, Cover, NavButton, Bar, TrackMenu, PrimaryButton, SecondaryButton } from "widgets.slint";
+import { TrackItem, Shelf, Icon, IconButton, PlayButton, Cover, NavButton, Bar, TrackMenu, PrimaryButton, SecondaryButton, Field } from "widgets.slint";
 import { HomePage, SearchPage, LibraryPage, SongsPageView, QueuePage, NowPlayingPage, SettingsPage, ConnectPage, NotYetPage, LibraryItem, SongsPage, LyricLine, NowPlaying, ThemeItem, RoomState } from "pages.slint";
 
 export { Theme, Bridge, Icons, Palette, TrackItem, Shelf, LibraryItem, SongsPage, LyricLine, NowPlaying, ThemeItem, RoomState }
@@ -18,6 +18,14 @@ export struct SetupTheme {
     accent: color,
 }
 
+/// Something a setup step offers: a mood, or a sound choice.
+export struct SetupChoice {
+    key: string,
+    text: string,
+    about: string,
+    on: bool,
+}
+
 /// The first-time setup as it stands: which step, and what each step chooses between.
 export struct SetupState {
     shown: bool,
@@ -30,6 +38,11 @@ export struct SetupState {
     themes: [SetupTheme],
     search-mode: string,
     autoplay: bool,
+    moods: [SetupChoice],
+    artists: [string],
+    sound: [SetupChoice],
+    made-from: string,
+    next-text: string,
 }
 
 export struct NavEntry {
@@ -728,15 +741,60 @@ export component AppWindow inherits Window {
                     clicked => { Bridge.act("setup-search", option.key); }
                 }
             }
-            if root.setup.step == "listening": HorizontalLayout {
+            if root.setup.step == "taste": VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    for mood in root.setup.moods: SecondaryButton {
+                        text: mood.text;
+                        active: mood.on;
+                        clicked => { Bridge.act("setup-mood", mood.key); }
+                    }
+                }
+                artist := Field {
+                    placeholder: "An artist you love, then Enter";
+                    accepted(text) => {
+                        Bridge.act("setup-artist", text);
+                        self.text = "";
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    for name in root.setup.artists: SecondaryButton {
+                        text: name + "  ✕";
+                        active: true;
+                        clicked => { Bridge.act("setup-artist", name); }
+                    }
+                }
+            }
+            if root.setup.step == "sound": VerticalLayout {
+                spacing: 8px;
+                for choice in root.setup.sound: HorizontalLayout {
+                    alignment: center;
+                    SecondaryButton {
+                        text: choice.text + " — " + choice.about;
+                        active: choice.on;
+                        clicked => { Bridge.act("setup-sound", choice.key); }
+                    }
+                }
+                HorizontalLayout {
                 alignment: center;
                 SecondaryButton {
                     text: root.setup.autoplay ? "Autoplay is on — songs like the last one when the queue runs out" : "Autoplay is off — the music stops when the queue ends";
                     active: root.setup.autoplay;
                     clicked => { Bridge.act("setup-autoplay", root.setup.autoplay ? "off" : "on"); }
                 }
+                }
             }
-            if root.setup.step == "accounts": HorizontalLayout {
+            if root.setup.step == "done" && root.setup.made-from != "": Text {
+                text: root.setup.made-from;
+                color: Theme.p.subtext;
+                font-size: 14px;
+                horizontal-alignment: center;
+            }
+            if root.setup.step == "bring": HorizontalLayout {
                 alignment: center;
                 SecondaryButton {
                     text: "Sign in now — YouTube Music, SoundCloud, Spotify and more";
@@ -750,8 +808,16 @@ export component AppWindow inherits Window {
                     clicked => { Bridge.act("setup", "back"); }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                PrimaryButton {
-                    text: root.setup.step == "welcome" ? "Get started" : (root.setup.step == "done" ? "Start listening" : "Next");
+                if root.setup.step == "welcome": SecondaryButton {
+                    text: "Set it up my way";
+                    clicked => { Bridge.act("setup", "my-way"); }
+                }
+                if root.setup.step == "welcome": PrimaryButton {
+                    text: "Quick start";
+                    clicked => { Bridge.act("setup", "quick"); }
+                }
+                if root.setup.step != "welcome": PrimaryButton {
+                    text: root.setup.next-text;
                     clicked => { Bridge.act("setup", "next"); }
                 }
             }

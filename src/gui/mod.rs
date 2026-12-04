@@ -202,7 +202,11 @@ pub enum Action {
     SetTheme(&'static str),
     /// The first-time setup: to a step of it, or done with it (finished or skipped), and then perhaps to a page.
     SetupStep(crate::setup::Step),
+    /// Welcome's two ways on: `true` for quick start (look, taste, done), `false` for every step.
+    SetupPath(bool),
     FinishSetup(Option<Page>),
+    /// Done with the setup, and a radio from the taste it chose: the first artist's, or else the first mood's.
+    FirstMix,
     SetAutoplay(bool),
     SetRestoreQueue(bool),
     SetSpeed(f32),
@@ -312,6 +316,8 @@ pub enum Action {
     JoinRoom(String),
     LeaveRoom,
     RoomForEveryone(bool),
+    /// Starts or ends a party in the room this computer hosts: see [`crate::together::party_link`].
+    RoomParty(bool),
     RemoveConnectAddress(String),
     /// Follows the artist of a YouTube song, or stops.
     SetFollowing { video_id: String, channel_id: String, follow: bool },
@@ -635,6 +641,8 @@ pub enum Loadable<T> {
 #[derive(Default)]
 pub struct Inputs {
     pub settings_query: String,
+    /// An artist being typed into the setup's taste step.
+    pub setup_artist: String,
     pub listenbrainz_token: String,
     pub tidal_client_id: String,
     pub tidal_client_secret: String,
@@ -707,6 +715,8 @@ pub struct ToolInfo {
 pub struct App {
     /// Where the first-time setup is, while it is shown: see [`crate::setup`].
     pub setup_step: crate::setup::Step,
+    /// Whether the setup goes the quick way: see [`crate::setup::Step::QUICK`].
+    pub setup_quick: bool,
     host: host::Host,
     places: Places,
     pub settings: Settings,
@@ -1041,6 +1051,7 @@ impl App {
             inputs: Inputs::default(),
             search: SearchState::default(),
             setup_step: crate::setup::Step::Welcome,
+            setup_quick: true,
             search_kind: SearchKind::Music,
             song_finding: false,
             visualiser_open: false,
@@ -3663,6 +3674,7 @@ impl App {
             },
             Action::LeaveRoom => self.leave_room(),
             Action::RoomForEveryone(on) => self.room_act(serde_json::json!({ "type": "everyone", "on": on })),
+            Action::RoomParty(on) => self.room_act(serde_json::json!({ "type": "party", "on": on })),
             Action::PlayList { tracks, index } => self.play_tracks(tracks, index),
             Action::PlayShuffled(tracks) => {
                 if tracks.is_empty() {
@@ -4049,6 +4061,19 @@ impl App {
                 self.queue_changed();
             }
             Action::SetupStep(step) => self.setup_step = step,
+            Action::SetupPath(quick) => {
+                self.setup_quick = quick;
+                self.setup_step = crate::setup::Step::Look;
+            }
+            Action::FirstMix => {
+                self.perform(Action::FinishSetup(None));
+                let mood = self.settings.taste_moods.first().and_then(|m| crate::moods::MOODS.iter().position(|(label, _)| label == m));
+                match (self.settings.taste_artists.first().cloned(), mood) {
+                    (Some(artist), _) => self.perform(Action::ArtistRadio(artist)),
+                    (None, Some(at)) => self.perform(Action::MoodRadio(at)),
+                    _ => {}
+                }
+            }
             Action::FinishSetup(then) => {
                 self.settings.setup_done = true;
                 self.save_settings();
@@ -5543,7 +5568,7 @@ impl eframe::App for App {
         pages::skin_title_bar(self, ctx);
         // A first start: the setup, in place of the player and the pages, until it is finished or skipped.
         if !self.settings.setup_done {
-            pages::first_time_setup(self, ctx, &mut actions);
+            pages::first_time_setup(self, ctx, &mut inputs, &mut actions);
         } else if self.mini {
             player::mini_player(self, ctx, &mut inputs, &mut actions);
         } else {

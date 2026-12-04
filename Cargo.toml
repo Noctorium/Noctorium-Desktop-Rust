@@ -1,6 +1,6 @@
 [package]
 name = "noctorium"
-version = "0.53.0"
+version = "0.55.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Noctorium, the music player for YouTube Music and SoundCloud, written in Rust"
@@ -73,6 +73,7 @@ rustfft = "6"
 crc32fast = "1"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
+qrcode = { version = "0.14", default-features = false }
 
 # Noctorium's icon in the tray, for while the window is closed and the music is not. Windows and the Mac;
 # on Linux it would need GTK's development files to build, and desktops there vary in whether they show one.

@@ -13,6 +13,11 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// The page where a party's guests add songs: what its QR code says.
+pub fn party_link(code: &str) -> String {
+    format!("{}/party/{code}", listen_url())
+}
+
 /// Where rooms are, or `NOCTORIUM_LISTEN_URL` while one is being made.
 pub fn listen_url() -> String {
     std::env::var("NOCTORIUM_LISTEN_URL")
@@ -80,6 +85,9 @@ pub struct Room {
     pub position_ms: i64,
     #[serde(default)]
     pub since: i64,
+    /// A party: anybody with [`party_link`] may add songs from their phone's browser, signed in or not.
+    #[serde(default)]
+    pub party: bool,
 }
 
 impl Room {
@@ -478,7 +486,23 @@ pub fn says(view: Option<&View>, my_id: i64, live: bool, busy: bool) -> String {
         (_, true) => "Everyone has the controls.",
         (false, false) => "The host has the controls. You can add songs.",
     };
-    format!("{who} {controls}")
+    let party = if view.room.party { " Party: guests add songs from the code." } else { "" };
+    format!("{who} {controls}{party}")
+}
+
+/// [`text`] as a QR code: its width in modules, and whether each is dark, row by row, with the quiet zone round it.
+pub fn qr_modules(text: &str) -> Option<(usize, Vec<bool>)> {
+    let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::M).ok()?;
+    let (inner, quiet) = (code.width(), 2);
+    let width = inner + quiet * 2;
+    let colours = code.to_colors();
+    let dark = (0..width * width)
+        .map(|at| {
+            let (x, y) = (at % width, at / width);
+            x >= quiet && y >= quiet && x < inner + quiet && y < inner + quiet && colours[(y - quiet) * inner + x - quiet] == qrcode::Color::Dark
+        })
+        .collect();
+    Some((width, dark))
 }
 
 #[cfg(test)]
@@ -494,7 +518,7 @@ mod tests {
     }
 
     fn room() -> Room {
-        Room { host_id: 7, everyone: true, queue: vec![song(1), song(2)], at: 0, playing: true, position_ms: 0, since: 1_000 }
+        Room { host_id: 7, everyone: true, queue: vec![song(1), song(2)], at: 0, playing: true, position_ms: 0, since: 1_000, party: false }
     }
 
     fn without_show(todo: Vec<Do>) -> Vec<Do> {
@@ -528,6 +552,15 @@ mod tests {
         assert_eq!(sync.follow(&on, 9_000, 40_000, Doing::Paused, 30_000), vec![Do::Resume]);
         assert_eq!(without_show(sync.follow(&Room { at: 1, ..on.clone() }, 9_500, 40_500, Doing::Playing, 30_500)), vec![Do::Start(1)]);
         assert_eq!(without_show(sync.follow(&Room { at: 2, playing: false, ..on }, 9_900, 41_000, Doing::Playing, 1)), vec![Do::Stop]);
+    }
+
+    #[test]
+    fn a_party_has_a_page_and_a_code_for_it() {
+        assert!(party_link("ABCDEF").ends_with("/party/ABCDEF"));
+        let (width, dark) = qr_modules(&party_link("ABCDEF")).unwrap();
+        assert_eq!(dark.len(), width * width);
+        assert!(!dark[0], "the quiet zone is light");
+        assert!(dark[2 * width + 2], "a finder pattern's corner is dark");
     }
 
     #[test]
