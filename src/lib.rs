@@ -21,6 +21,7 @@ pub mod gui;
 pub mod hlsrelay;
 pub mod instance;
 pub mod karaoke;
+pub mod customise;
 pub mod looks;
 pub mod morelooks;
 pub mod moods;

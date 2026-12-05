@@ -11,8 +11,10 @@ use eframe::egui::{self, vec2, Align, Layout, RichText, Stroke};
 pub fn rail(app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
     let palette = app.palette;
     let glass = app.settings.looks.surface == crate::looks::SurfaceStyle::Glass;
-    egui::SidePanel::left("rail")
-        .exact_width(232.0)
+    let narrow = app.settings.looks.sidebar_icons_only;
+    let panel = if app.settings.looks.sidebar_on_right { egui::SidePanel::right("rail") } else { egui::SidePanel::left("rail") };
+    panel
+        .exact_width(if narrow { 64.0 } else { 232.0 })
         .resizable(false)
         .show_separator_line(false)
         .frame(
@@ -29,15 +31,17 @@ pub fn rail(app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
                 ui.painter().line_segment([rect.right_top(), rect.right_bottom()], Stroke::new(1.0_f32, egui::Color32::from_white_alpha(40)));
             }
             ui.horizontal(|ui| {
-                ui.add_space(8.0);
+                ui.add_space(if narrow { 4.0 } else { 8.0 });
                 widgets::mark(ui, 30.0);
-                ui.add_space(2.0);
-                ui.label(RichText::new("Noctorium").font(theme::bold(21.0)).color(palette.text));
+                if !narrow {
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("Noctorium").font(theme::bold(21.0)).color(palette.text));
+                }
             });
             ui.add_space(18.0);
             let page = &app.page;
             use crate::looks::SidebarPage as S;
-            for (symbol, text, target, part) in [
+            let mut entries = [
                 ("🏠", "Home", Page::Home, None),
                 ("🎵", "Now playing", Page::NowPlaying, Some(S::NowPlaying)),
                 ("🔍", "Search", Page::Search, Some(S::Search)),
@@ -48,15 +52,24 @@ pub fn rail(app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
                 ("⬇", "Downloads", Page::Downloads, Some(S::Downloads)),
                 ("👤", "Profile", Page::Profile, Some(S::Profile)),
                 ("⚙", "Settings", Page::Settings, None),
-            ] {
+            ];
+            // The listener's order between Home, which leads, and Settings, which closes.
+            let order = app.settings.looks.sidebar_pages();
+            let last = entries.len() - 1;
+            entries[1..last].sort_by_key(|(_, _, _, part)| part.and_then(|p| order.iter().position(|o| *o == p)).unwrap_or(usize::MAX));
+            for (symbol, text, target, part) in entries {
                 // Home always stays, and Settings unless its gear is on Home; the rest as Settings › Browsing has them.
                 if part.is_some_and(|p| !app.settings.looks.shows_page(p)) || (target == Page::Settings && settings_on_home(app)) {
                     continue;
                 }
                 let lit = *page == target || (target == Page::Settings && matches!(page, Page::SettingsAt(_)));
-                if widgets::nav(ui, &palette, symbol, text, lit).clicked() {
+                let response = if narrow { widgets::nav(ui, &palette, symbol, "", lit).on_hover_text(text) } else { widgets::nav(ui, &palette, symbol, text, lit) };
+                if response.clicked() {
                     actions.push(Action::Open(target));
                 }
+            }
+            if narrow {
+                return;
             }
             ui.add_space(14.0);
             ui.separator();
@@ -2810,16 +2823,62 @@ fn queue_table(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
 
 /// Behind Now playing: a light in the colour of the cover, the cover itself dimmed, or nothing.
 fn now_playing_backdrop(ui: &egui::Ui, app: &App, track: &Track) {
+    use crate::customise::PageMotion;
     use crate::looks::NowPlayingBackdrop;
+    use super::drawing;
     let palette = app.palette;
     let area = ui.clip_rect().expand2(vec2(28.0, 20.0));
     let painter = ui.painter_at(area);
+    let colour = app.artwork_colour().unwrap_or(palette.accent);
+    let wash = || {
+        widgets::radial(&painter, area.left_top() + vec2(area.width() * 0.25, area.height() * 0.2), vec2(area.width() * 0.75, area.height() * 0.8), colour, 0.32);
+        widgets::radial(&painter, area.right_bottom(), vec2(area.width() * 0.6, area.height() * 0.6), colour, 0.16);
+    };
+    let moving = app.settings.looks.animations;
+    let analysis = app.engine.state().analysis;
+    let beat = drawing::beat_of(analysis.as_ref());
+    let time = if moving { ui.input(|i| i.time) as f32 } else { 0.0 };
     match app.settings.looks.backdrop {
         NowPlayingBackdrop::Plain => {}
-        NowPlayingBackdrop::Wash => {
-            let colour = app.artwork_colour().unwrap_or(palette.accent);
-            widgets::radial(&painter, area.left_top() + vec2(area.width() * 0.25, area.height() * 0.2), vec2(area.width() * 0.75, area.height() * 0.8), colour, 0.32);
-            widgets::radial(&painter, area.right_bottom(), vec2(area.width() * 0.6, area.height() * 0.6), colour, 0.16);
+        NowPlayingBackdrop::Wash => wash(),
+        NowPlayingBackdrop::Visualiser => {
+            wash();
+            // The visualiser's bars, large and faint across the whole page: the spectrum's own bands.
+            if let Some(bands) = analysis.as_ref().map(|a| &a.bands).filter(|b| !b.is_empty()) {
+                let width = area.width() / bands.len() as f32;
+                for (i, level) in bands.iter().enumerate() {
+                    let height = area.height() * 0.8 * level.clamp(0.0, 1.0);
+                    let bar = egui::Rect::from_min_max(egui::pos2(area.left() + i as f32 * width + 2.0, area.bottom() - height), egui::pos2(area.left() + (i + 1) as f32 * width - 2.0, area.bottom()));
+                    painter.rect_filled(bar, 4, palette.accent.gamma_multiply(0.16));
+                }
+            }
+            if moving {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            }
+        }
+        NowPlayingBackdrop::Particles => {
+            drawing::paint_motion(ui.ctx(), &painter, area, PageMotion::Drift, 0.0, palette.accent, colour, moving);
+            drawing::paint_motion(ui.ctx(), &painter, area, PageMotion::Stars, beat, palette.accent, colour, moving);
+        }
+        NowPlayingBackdrop::Drift => {
+            if let Some(url) = &track.artwork_url {
+                // The cover, larger than the page, slowly zooming and drifting, faint under the writing.
+                let side = area.width().max(area.height()) * (1.3 + 0.12 * (time * 0.05).sin());
+                let centre = area.center() + vec2(area.width() * 0.06 * (time * 0.031).sin(), area.height() * 0.05 * (time * 0.043 + 1.0).sin());
+                egui::Image::new(url.to_string()).show_loading_spinner(false).paint_at(ui, egui::Rect::from_center_size(centre, vec2(side, side)));
+                painter.rect_filled(area, 0, palette.page.gamma_multiply(if palette.light { 0.8 } else { 0.74 }));
+                if moving {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                }
+            }
+        }
+        NowPlayingBackdrop::Aura => {
+            let breathe = 0.5 + 0.5 * (time * 0.8).sin();
+            let radius = area.width().max(area.height()) * (0.45 + 0.08 * breathe + 0.2 * beat);
+            widgets::radial(&painter, area.center() - vec2(0.0, area.height() * 0.08), vec2(radius, radius), colour, 0.5);
+            if moving {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            }
         }
         NowPlayingBackdrop::Cover => {
             if let Some(url) = &track.artwork_url {

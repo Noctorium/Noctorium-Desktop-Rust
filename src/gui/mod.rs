@@ -85,6 +85,9 @@ fn open_window(
             // Before the first frame, which already writes in bold.
             theme::install_fonts(&cc.egui_ctx, app.settings.looks.font, app.settings.looks.lyrics_font);
             app.applied_font = Some((app.settings.looks.font, app.settings.looks.lyrics_font));
+            if app.settings.looks.ui_sounds.startup && app.settings.setup_done {
+                app.sound(crate::customise::UiSound::Startup);
+            }
             if in_tray {
                 cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                 app.window_minimised = true;
@@ -1286,8 +1289,16 @@ impl App {
         self.next_id
     }
 
+    /// One of the buttons' sounds, in the pack chosen; nothing while it is None.
+    pub fn sound(&self, sound: crate::customise::UiSound) {
+        crate::customise::play(self.settings.looks.ui_sounds, sound);
+    }
+
     pub fn toast(&mut self, text: impl Into<String>, error: bool) {
         let text = text.into();
+        if error {
+            self.sound(crate::customise::UiSound::Error);
+        }
         self.toasts.retain(|t| t.text != text);
         self.toasts.push(Toast { text, error, at: Instant::now() });
         if self.toasts.len() > 4 {
@@ -3690,6 +3701,7 @@ impl App {
                 self.queue_changed();
             }
             Action::PlayNext(track) => {
+                self.sound(crate::customise::UiSound::Queue);
                 let empty = self.queue.tracks.is_empty();
                 self.queue.play_next(track.clone());
                 if empty {
@@ -3702,6 +3714,7 @@ impl App {
                 self.prefetch_upcoming();
             }
             Action::AddToQueue(track) => {
+                self.sound(crate::customise::UiSound::Queue);
                 let empty = self.queue.tracks.is_empty();
                 self.queue.add(track.clone());
                 if empty {
@@ -3728,6 +3741,9 @@ impl App {
             Action::ToggleLike(track) if track.provider.is_radio() => self.toast("Radio stations cannot be liked.", true),
             Action::ToggleLike(track) => {
                 let liked = self.library.toggle_like(&track);
+                if liked {
+                    self.sound(crate::customise::UiSound::Like);
+                }
                 store::save_liked(&self.places, &self.library);
                 self.toast(if liked { "Added to Liked songs" } else { "Removed from Liked songs" }, false);
                 // And on the service the song is from, where the listener is signed in to it.
@@ -3934,6 +3950,7 @@ impl App {
                 self.open(Page::Playlist(id));
             }
             Action::Open(page) => {
+                self.sound(crate::customise::UiSound::Click);
                 let stats = page == Page::Stats;
                 self.open(page);
                 if stats {
@@ -5549,6 +5566,13 @@ impl eframe::App for App {
             if let Some((_, _, Some(picture))) = &self.page_picture {
                 drawing::paint_picture(ctx, picture, self.palette.page, self.settings.looks.page_dim);
             }
+        }
+        // What moves behind the pages, over their picture; not under the Windows themes, which are skins.
+        if theme::skin_of(&self.settings.theme) == theme::Skin::Standard {
+            let looks = &self.settings.looks;
+            let beat = if looks.motion_with_beat { drawing::beat_of(self.engine.state().analysis.as_ref()) } else { 0.0 };
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            drawing::paint_motion(ctx, &painter, ctx.screen_rect(), looks.page_motion_now(), beat, self.palette.accent, self.palette.card, looks.animations);
         }
         if self.settings.theme == shadow::KEY {
             let wanted = &self.settings.looks.shadow_picture;

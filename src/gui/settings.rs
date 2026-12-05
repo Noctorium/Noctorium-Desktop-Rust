@@ -526,7 +526,11 @@ const INDEX: &[Entry] = &[
     e(P::Theme, "Icons", Some("Finish"), "How the controls draw their icons.", "icon set icon theme icon style glyphs symbols outlined rounded sharp two-tone line"),
     e(P::Theme, "Service badge style", Some("Finish"), "Each service's own mark on the badges, or the letters, YTM, SC or SP.", "logo logos service logos icons brand badge badges marks letters"),
     e(P::Text, "Text size", Some("Text"), "Everything written, bigger or smaller at once.", "font size bigger text larger text smaller text zoom scale accessibility readability"),
-    e(P::Text, "Typeface", Some("Text"), "The typeface everything is written in.", "font font family serif monospace typography"),
+    e(P::Text, "Typeface", Some("Text"), "The typeface everything is written in: the system's, or one of fifteen built in.", "font font family serif monospace typography inter lora pixel font handwriting dyslexia"),
+    e(P::Text, "Density", Some("Density"), "Compact, comfortable or spacious: how close together rows and cards sit.", "compact spacing padding dense spacious queue covers"),
+    e(P::Text, "Button sounds", Some("Button sounds"), "Soft, retro or typewriter sounds for the buttons, with their volume and one at start-up.", "ui sounds click sounds sound effects beeps startup sound"),
+    e(P::Theme, "Moving scenery", Some("Moving background"), "Aurora, drift, rain, snow or stars behind the pages, moving with the beat if you like.", "moving background animated background live wallpaper particles aurora snow rain stars beat"),
+    e(P::Theme, "Seasonal themes", Some("Moving background"), "Snow in winter, orange and purple at Halloween; your own theme comes back after.", "holiday christmas halloween winter summer festive seasons"),
     e(P::PlayerBar, "Player bar layout", Some("Player bar"), "Inline, Stacked, Centred, Slim, Spotlight, Floating, the Island, Display, Taskbar, Toolbar and more.", "player style bar style controls layout toolbar island floating taskbar compact"),
     e(P::PlayerBar, "Player bar position", Some("Player bar"), "Along the foot of the window, or the top.", "top bottom move the player bar"),
     e(P::PlayerBar, "Buttons on the player bar", Some("Player bar"), "Which of shuffle, repeat, like, lyrics, the queue, the sleep timer, volume and more it carries.", "hide buttons show buttons player buttons stop shuffle repeat like"),
@@ -547,6 +551,7 @@ const INDEX: &[Entry] = &[
     e(P::Browsing, "Play and menu buttons", Some("Browsing"), "Whether a card's buttons are always there or only when pointed at.", "hover buttons card buttons"),
     e(P::Browsing, "Parts of Home", Some("On Home"), "Which rows Home shows: the greeting, pinned songs, played lately and each service's shelves.", "home page home screen hide home rows shelves greeting recently played pinned"),
     e(P::Browsing, "Search", Some("Search"), "Where search goes when no bang says, and which services a search of all of them asks.", "search default bang hybrid search all services !all"),
+    e(P::Browsing, "Sidebar order", Some("Sidebar order"), "The sidebar's pages in your own order, narrow, or down the right of the window.", "reorder sidebar move pages navigation order icons only narrow sidebar right side"),
     e(P::Browsing, "Pages in the sidebar", Some("In the sidebar"), "Which pages the sidebar offers, and whether Settings is there or a gear on Home.", "sidebar navigation menu hide pages rail settings button gear toolbar home screen"),
     e(P::Sound, "Equaliser", Some("Equaliser"), "Ten bands from the deepest bass to the air above the cymbals, and presets to start from.", "equalizer eq bass treble bass boost tone frequencies preset preamp rock pop jazz"),
     e(P::Sound, "Volume booster", Some("Volume booster"), "Louder than full volume, up to 1000%, behind a limiter so it gets loud, not broken.", "louder boost volume boost amplify amplifier gain quiet songs too quiet 1000%"),
@@ -1046,6 +1051,22 @@ fn theme_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
             });
         }
     });
+    group(ui, app, "Moving background", Some("Something moving slowly behind the pages; and themes that come by themselves at the time of year."), |ui| {
+        with_looks(app, actions, |looks| {
+            use crate::customise::{season_for, season_until, today, PageMotion};
+            let mut changed = choices(ui, &palette, "Moving background", &mut looks.page_motion);
+            if looks.page_motion != PageMotion::None {
+                changed |= switch(ui, &palette, &mut looks.motion_with_beat, "Move with the beat", "It swells a little with the music.");
+            }
+            let (month, day) = today();
+            let about = match season_for(month, day) {
+                Some(season) => format!("Now: {}, until {}. Your own theme comes back after.", season.name, season_until(season)),
+                None => "Snow in winter, orange and purple at Halloween; your own theme comes back after.".to_string(),
+            };
+            changed |= switch(ui, &palette, &mut looks.seasons, "Seasonal themes", &about);
+            changed
+        });
+    });
     group(ui, app, "Accent", Some("The colour buttons, sliders and highlights are drawn in: the theme's own, one of Noctorium's, the cover's, or your own."), |ui| {
         with_looks(app, actions, |looks| {
             let mut changed = choices(ui, &palette, "Accent", &mut looks.accent);
@@ -1315,6 +1336,27 @@ fn text_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
             changed
         });
     });
+    group(ui, app, "Density", Some("How close together rows and cards sit."), |ui| {
+        with_looks(app, actions, |looks| {
+            let mut changed = choices(ui, &palette, "Density", &mut looks.density);
+            changed |= switch(ui, &palette, &mut looks.queue_covers, "Covers in the queue", "Each song in the queue with its cover. Off: a plain list.");
+            changed
+        });
+    });
+    group(ui, app, "Button sounds", Some("Short sounds for the buttons, made by Noctorium itself; the music is never touched."), |ui| {
+        with_looks(app, actions, |looks| {
+            use crate::customise::{play, UiSound, UiSoundPack};
+            let mut changed = choices(ui, &palette, "Button sounds", &mut looks.ui_sounds.pack);
+            if changed {
+                play(looks.ui_sounds, UiSound::Click);
+            }
+            if looks.ui_sounds.pack != UiSoundPack::None {
+                changed |= labelled(ui, &palette, "Their volume", |ui| ui.add(egui::Slider::new(&mut looks.ui_sounds.volume, 0..=100).suffix("%")).drag_stopped());
+                changed |= switch(ui, &palette, &mut looks.ui_sounds.startup, "A sound at start-up", "A short one each time Noctorium opens.");
+            }
+            changed
+        });
+    });
 }
 
 fn player_bar(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
@@ -1508,6 +1550,32 @@ fn browsing(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
         with_looks(app, actions, |looks| {
             let changed = choices(ui, &palette, "Settings button", &mut looks.settings_button);
             changed | ui.horizontal_wrapped(|ui| ticks(ui, &mut looks.hidden_pages, &crate::looks::SidebarPage::ALL, |p| p.label(), true)).inner
+        });
+    });
+    group(ui, app, "Sidebar order", Some("The sidebar's pages in your own order, Home first and Settings last; narrow, or down the right."), |ui| {
+        with_looks(app, actions, |looks| {
+            let mut changed = false;
+            let pages = looks.sidebar_pages();
+            for (i, page) in pages.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add_sized(vec2(140.0, 20.0), egui::Label::new(page.label()));
+                    if ui.add_enabled(i > 0, egui::Button::new("⏶")).on_hover_text(format!("Move {} up", page.label())).clicked() {
+                        looks.move_sidebar_page(*page, -1);
+                        changed = true;
+                    }
+                    if ui.add_enabled(i + 1 < pages.len(), egui::Button::new("⏷")).on_hover_text(format!("Move {} down", page.label())).clicked() {
+                        looks.move_sidebar_page(*page, 1);
+                        changed = true;
+                    }
+                });
+            }
+            if !looks.sidebar_order.is_empty() && ui.button("Back to the usual order").clicked() {
+                looks.sidebar_order.clear();
+                changed = true;
+            }
+            changed |= switch(ui, &palette, &mut looks.sidebar_icons_only, "Narrow sidebar", "Its pages as icons only, with no names.");
+            changed |= switch(ui, &palette, &mut looks.sidebar_on_right, "On the right", "The sidebar down the right of the window.");
+            changed
         });
     });
 }

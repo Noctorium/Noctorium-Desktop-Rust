@@ -171,6 +171,13 @@ pub fn preset(key: &str) -> &'static ThemePreset {
 
 /// The colours in force: the preset's, or the listener's own for `CUSTOM`.
 pub fn colours_of(key: &str, looks: &Looks) -> Colours {
+    // A season's colours while seasons are on and one is current; not over the Windows themes, which are skins.
+    if looks.seasons && skin_of(key) == Skin::Standard {
+        let (month, day) = crate::customise::today();
+        if let Some(season) = crate::customise::season_for(month, day) {
+            return season.colours;
+        }
+    }
     if key == CUSTOM { looks.custom_theme.colours() } else { preset(key).colours }
 }
 
@@ -545,6 +552,16 @@ pub fn install_fonts(ctx: &egui::Context, choice: FontChoice, lyrics: Option<Fon
         ]
     };
     let mut loaded: Vec<&str> = Vec::new();
+    // One of the built-in faces: from the program itself, drawn at its own size factor.
+    if let Some((regular, bold)) = choice.built_in() {
+        let tweak = egui::FontTweak { scale: choice.scale(), ..Default::default() };
+        fonts.font_data.insert("ui".into(), Arc::new(FontData::from_static(regular).tweak(tweak)));
+        loaded.push("ui");
+        if let Some(bold) = bold {
+            fonts.font_data.insert("bold".into(), Arc::new(FontData::from_static(bold).tweak(tweak)));
+            loaded.push("bold");
+        }
+    }
     for (name, path) in chosen.iter().chain(system.iter()) {
         if loaded.contains(name) {
             continue;
@@ -574,7 +591,11 @@ pub fn install_fonts(ctx: &egui::Context, choice: FontChoice, lyrics: Option<Fon
     }
     // The lyrics' own typeface, bold where it has one, and whatever the rest is in where it cannot be read.
     let mut lyrics_chain = bold_chain.clone();
-    if let Some(wanted) = lyrics.filter(|l| *l != choice) {
+    if let Some((regular, bold)) = lyrics.filter(|l| *l != choice).and_then(FontChoice::built_in) {
+        let tweak = egui::FontTweak { scale: lyrics.map_or(1.0, FontChoice::scale), ..Default::default() };
+        fonts.font_data.insert("lyrics".into(), Arc::new(FontData::from_static(bold.unwrap_or(regular)).tweak(tweak)));
+        lyrics_chain.insert(0, "lyrics".into());
+    } else if let Some(wanted) = lyrics.filter(|l| *l != choice) {
         let mut chain = match wanted {
             FontChoice::Default => system,
             other => files(other),

@@ -66,14 +66,73 @@ impl Accent {
 }
 
 choice!(
-    /// The typeface the whole window is set in: the three every computer has without a download.
+    /// The typeface the whole window is set in: the three every computer has, or one of the fifteen built in.
     FontChoice {
         #[default]
         Default => ("Default", "The system's own typeface."),
         Serif => ("Serif", "A book face, like the notes in a record sleeve."),
         Mono => ("Monospace", "Every letter the same width, like a terminal."),
+        Inter => ("Inter", "Clear and plain, made for screens."),
+        Manrope => ("Manrope", "Modern and a little rounded."),
+        SpaceGrotesk => ("Space Grotesk", "A grotesque with quirks in its letters."),
+        Poppins => ("Poppins", "Geometric, round and friendly."),
+        Nunito => ("Nunito", "Soft, with rounded ends."),
+        Lora => ("Lora", "A book serif, warm and easy to read."),
+        Playfair => ("Playfair Display", "A fashion magazine's high-contrast serif."),
+        DmSerif => ("DM Serif Display", "A bold display serif, like a poster."),
+        JetbrainsMono => ("JetBrains Mono", "A coder's monospace."),
+        Vt323 => ("VT323", "An old terminal's glowing letters."),
+        PressStart => ("Press Start 2P", "Pixels, like an arcade machine."),
+        Orbitron => ("Orbitron", "Square and space-age."),
+        Atkinson => ("Atkinson Hyperlegible", "Made to tell every letter apart, for low vision."),
+        ComicNeue => ("Comic Neue", "Casual and hand-drawn, but tidy."),
+        Caveat => ("Caveat", "Handwriting."),
     }
 );
+
+impl FontChoice {
+    /// Its regular and bold files, as Base keeps them (SIL Open Font License), built into the program; None for
+    /// the platform's own three. A face with one weight has no bold.
+    pub fn built_in(self) -> Option<(&'static [u8], Option<&'static [u8]>)> {
+        macro_rules! face {
+            ($name:literal) => {
+                Some((include_bytes!(concat!("../assets/fonts/", $name, "_regular.ttf")), Some(&include_bytes!(concat!("../assets/fonts/", $name, "_bold.ttf"))[..])))
+            };
+            ($name:literal, regular) => {
+                Some((include_bytes!(concat!("../assets/fonts/", $name, "_regular.ttf")), None))
+            };
+        }
+        match self {
+            FontChoice::Default | FontChoice::Serif | FontChoice::Mono => None,
+            FontChoice::Inter => face!("inter"),
+            FontChoice::Manrope => face!("manrope"),
+            FontChoice::SpaceGrotesk => face!("space_grotesk"),
+            FontChoice::Poppins => face!("poppins"),
+            FontChoice::Nunito => face!("nunito"),
+            FontChoice::Lora => face!("lora"),
+            FontChoice::Playfair => face!("playfair_display"),
+            FontChoice::DmSerif => face!("dm_serif_display", regular),
+            FontChoice::JetbrainsMono => face!("jetbrains_mono"),
+            FontChoice::Vt323 => face!("vt323", regular),
+            FontChoice::PressStart => face!("press_start_2p", regular),
+            FontChoice::Orbitron => face!("orbitron"),
+            FontChoice::Atkinson => face!("atkinson_hyperlegible"),
+            FontChoice::ComicNeue => face!("comic_neue"),
+            FontChoice::Caveat => face!("caveat"),
+        }
+    }
+
+    /// How much larger or smaller it is drawn, so the pixel faces fit where the others do.
+    pub fn scale(self) -> f32 {
+        match self {
+            FontChoice::Vt323 => 1.25,
+            FontChoice::PressStart => 0.62,
+            FontChoice::Orbitron => 0.9,
+            FontChoice::Caveat => 1.2,
+            _ => 1.0,
+        }
+    }
+}
 
 choice!(
     CornerStyle {
@@ -142,6 +201,10 @@ choice!(
         Wash => ("Colour wash", "A glow in the colour of the cover."),
         Cover => ("Cover", "The cover itself, enlarged and dimmed behind everything."),
         Plain => ("Plain", "The theme's own background, and nothing else."),
+        Visualiser => ("Visualiser", "The visualiser, large and faint, behind everything."),
+        Particles => ("Particles", "Specks in the cover's colours, drifting."),
+        Drift => ("Slow zoom", "The cover, large and blurred, slowly moving."),
+        Aura => ("Aura", "A soft glow from the cover's colour, breathing with the music."),
     }
 );
 
@@ -690,6 +753,18 @@ pub struct Looks {
     pub page_picture: String,
     pub page_blur: u32,
     pub page_dim: u32,
+    pub page_motion: crate::customise::PageMotion,
+    /// The moving background swells a little with the music.
+    pub motion_with_beat: bool,
+    pub density: crate::customise::LayoutDensity,
+    pub queue_covers: bool,
+    /// Themes that come by themselves at the time of year: see [`crate::customise::SEASONS`].
+    pub seasons: bool,
+    /// The sidebar's pages in the listener's order; those not named come after in their usual order.
+    pub sidebar_order: Vec<SidebarPage>,
+    pub sidebar_icons_only: bool,
+    pub sidebar_on_right: bool,
+    pub ui_sounds: crate::customise::UiSoundsLook,
 }
 
 impl Default for Looks {
@@ -748,6 +823,15 @@ impl Default for Looks {
             page_picture: String::new(),
             page_blur: 12,
             page_dim: 75,
+            page_motion: Default::default(),
+            motion_with_beat: false,
+            density: Default::default(),
+            queue_covers: true,
+            seasons: false,
+            sidebar_order: vec![],
+            sidebar_icons_only: false,
+            sidebar_on_right: false,
+            ui_sounds: Default::default(),
         }
     }
 }
@@ -755,6 +839,37 @@ impl Default for Looks {
 impl Looks {
     pub fn shows(&self, button: PlayerButton) -> bool {
         self.player_buttons.contains(&button)
+    }
+
+    /// The sidebar's pages in the listener's order, the rest after in their usual one.
+    pub fn sidebar_pages(&self) -> Vec<SidebarPage> {
+        let mut pages: Vec<SidebarPage> = Vec::new();
+        for page in self.sidebar_order.iter().chain(SidebarPage::ALL.iter()) {
+            if !pages.contains(page) {
+                pages.push(*page);
+            }
+        }
+        pages
+    }
+
+    /// [Looks::sidebar_pages] with [page] moved [by] places, kept as the new order.
+    pub fn move_sidebar_page(&mut self, page: SidebarPage, by: i32) {
+        let mut pages = self.sidebar_pages();
+        let Some(at) = pages.iter().position(|p| *p == page) else { return };
+        let to = (at as i32 + by).clamp(0, pages.len() as i32 - 1) as usize;
+        let moved = pages.remove(at);
+        pages.insert(to, moved);
+        self.sidebar_order = pages;
+    }
+
+    /// The moving background in force: the listener's own, or the season's while seasons are on.
+    pub fn page_motion_now(&self) -> crate::customise::PageMotion {
+        use crate::customise::{season_for, today, PageMotion};
+        if self.page_motion != PageMotion::None || !self.seasons {
+            return self.page_motion;
+        }
+        let (month, day) = today();
+        season_for(month, day).map_or(PageMotion::None, |s| s.motion)
     }
 
     pub fn shows_page(&self, page: SidebarPage) -> bool {

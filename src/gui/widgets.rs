@@ -325,7 +325,10 @@ pub fn track_row(
     // The song as the listener calls it, where they edited its details.
     let shown = app.edited(track);
     let track = &shown;
-    let height = 54.0;
+    let density = app.settings.looks.density;
+    let height = density.row(54.0);
+    // The queue's rows without their covers, where the listener asked for a plain list.
+    let covered = !matches!(place, RowPlace::Queue) || app.settings.looks.queue_covers;
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let playing = app.queue.current().is_some_and(|c| c.queue_key() == track.queue_key())
@@ -335,17 +338,20 @@ pub fn track_row(
         ui.painter().rect_filled(rect, CornerRadius::same(theme::corner(10)), palette.card.gamma_multiply(0.9));
     }
     look_ahead_on_rest(ui, &response, track, playing, actions);
-    let art = Rect::from_min_size(rect.left_top() + vec2(8.0, 7.0), Vec2::splat(40.0));
-    paint_artwork(ui, palette, track.artwork_url.as_deref(), art, 6);
-    if playing {
+    let side = density.cover(40.0).min(height - 6.0);
+    let art = Rect::from_min_size(pos2(rect.left() + 8.0, rect.center().y - side / 2.0), if covered { Vec2::splat(side) } else { vec2(0.0, side) });
+    if covered {
+        paint_artwork(ui, palette, track.artwork_url.as_deref(), art, 6);
+    }
+    if playing && covered {
         ui.painter().rect_filled(art, CornerRadius::same(theme::corner(6)), Color32::from_black_alpha(140));
         ui.painter().text(art.center(), Align2::CENTER_CENTER, "♫", theme::regular(18.0), palette.accent);
     }
     let menu_rect = Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), Vec2::splat(30.0));
     let duration_width = 54.0;
     let text_rect = Rect::from_min_max(
-        pos2(art.right() + 12.0, rect.top() + 6.0),
-        pos2(rect.right() - 44.0 - duration_width - 40.0, rect.bottom() - 6.0),
+        pos2(art.right() + if covered { 12.0 } else { 4.0 }, rect.center().y - 21.0),
+        pos2(rect.right() - 44.0 - duration_width - 40.0, rect.center().y + 21.0),
     );
     let mut text_ui = ui.new_child(UiBuilder::new().max_rect(text_rect).layout(Layout::top_down(Align::Min)));
     let title_colour = if playing { palette.accent } else { palette.text };

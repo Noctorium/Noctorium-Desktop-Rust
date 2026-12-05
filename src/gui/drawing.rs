@@ -196,3 +196,47 @@ pub fn paint_picture(ctx: &egui::Context, picture: &TextureHandle, page: Color32
     painter.image(picture.id(), shown, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     painter.rect_filled(screen, 0, page.gamma_multiply(dim.clamp(40, 95) as f32 / 100.0));
 }
+
+// --- The moving background ---
+
+fn rgb_of(colour: Color32) -> u32 {
+    u32::from_be_bytes([0, colour.r(), colour.g(), colour.b()])
+}
+
+/// Base's motes over [rect]: glows, dots and streaks.
+pub fn paint_motes(painter: &egui::Painter, rect: Rect, motes: &[crate::customise::Mote]) {
+    use crate::customise::MoteKind;
+    let side = rect.width().min(rect.height());
+    for m in motes {
+        let colour = Color32::from_rgb((m.colour >> 16) as u8, (m.colour >> 8) as u8, m.colour as u8);
+        let centre = rect.min + vec2(m.x * rect.width(), m.y * rect.height());
+        let radius = m.radius * side;
+        match m.kind {
+            MoteKind::Glow => super::widgets::radial(painter, centre, vec2(radius, radius), colour, m.alpha),
+            MoteKind::Dot => {
+                painter.circle_filled(centre, radius.max(0.6), colour.gamma_multiply(m.alpha));
+            }
+            MoteKind::Streak => {
+                painter.line_segment([centre, centre + vec2(-m.length * side * 0.15, m.length * side)], Stroke::new((radius * 2.0).max(1.0), colour.gamma_multiply(m.alpha)));
+            }
+        }
+    }
+}
+
+/// [motion] over [rect] at this moment, in [accent] and [base]; while [moving] it asks to be drawn again in about a
+/// thirtieth of a second, and otherwise stands still at its first moment.
+pub fn paint_motion(ctx: &egui::Context, painter: &egui::Painter, rect: Rect, motion: crate::customise::PageMotion, beat: f32, accent: Color32, base: Color32, moving: bool) {
+    if motion == crate::customise::PageMotion::None {
+        return;
+    }
+    let time = if moving { (ctx.input(|i| i.time) * 1000.0) as u64 } else { 0 };
+    paint_motes(painter, rect, &crate::customise::motes(motion, time, 0, beat, rgb_of(accent), rgb_of(base)));
+    if moving {
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
+}
+
+/// How loud the music is just now, 0 to 1, from the player's own measure of it; 0 where there is none.
+pub fn beat_of(analysis: Option<&crate::audio::Analysis>) -> f32 {
+    analysis.and_then(|a| a.rms.iter().copied().reduce(f32::max)).unwrap_or(0.0).clamp(0.0, 1.0)
+}
