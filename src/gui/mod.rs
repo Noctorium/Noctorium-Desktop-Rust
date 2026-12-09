@@ -1023,6 +1023,7 @@ impl App {
         let levels = levels_for(&settings, settings.repeat, false);
         let engine = Engine::new(mpv_path.clone(), levels, notify);
         engine.set_crossfade(settings.crossfade_seconds);
+        engine.set_own_player(settings.own_player);
         let mut queue = Queue::default();
         queue.repeat = settings.repeat;
         queue.shuffle = settings.shuffle;
@@ -4231,6 +4232,7 @@ impl App {
                 if old.crossfade_seconds != self.settings.crossfade_seconds {
                     self.engine.set_crossfade(self.settings.crossfade_seconds);
                 }
+                self.engine.set_own_player(self.settings.own_player);
                 if old.sleep_fade_seconds != self.settings.sleep_fade_seconds && self.sleep_fade < 1.0 {
                     self.sleep_fade = 1.0;
                     self.engine.set_levels(self.levels());

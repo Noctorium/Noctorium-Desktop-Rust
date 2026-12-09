@@ -340,7 +340,10 @@ fn tile_text(app: &App, page: SettingsPage) -> TileText {
                 plain("Equaliser off".into())
             }
         }
-        SettingsPage::Engine => on(format!("Original engine · song cache {}", if s.song_cache { "on" } else { "off" }), s.song_cache),
+        SettingsPage::Engine => on(
+            format!("Original engine{} · song cache {}", if s.own_player { " · Noctorium player" } else { "" }, if s.song_cache { "on" } else { "off" }),
+            s.song_cache,
+        ),
         SettingsPage::PlaybackQueue => plain(format!(
             "{:.2}× · autoplay {} · queue {}",
             s.speed,
@@ -562,6 +565,7 @@ const INDEX: &[Entry] = &[
     e(P::PlaybackQueue, "Sleep timer", Some("Sleep timer"), "The music grows quieter over the sleep timer's last moments instead of stopping dead.", "sleep timer bedtime fade fade out"),
     e(P::PlaybackQueue, "SponsorBlock", Some("Skipping"), "Skip the parts of a YouTube video that are not the music: intros, outros, sponsor reads.", "sponsorblock sponsor block skip sponsors skip intro skip outro adverts ads"),
     e(P::Engine, "Engine", Some("Engine"), "What finds songs: the original engine, yt-dlp. The Noctorium engine is not in this version yet.", "engine yt-dlp noctorium engine default engine extractor faster"),
+    e(P::Engine, "Player", Some("Player"), "What plays the music: mpv, the default, or Noctorium's own player, which is new.", "player mpv noctorium player own player audio playback"),
     e(P::Engine, "Keep songs as they play", Some("Song cache"), "Each song kept once mpv has all of it, to play again at once and offline.", "cache offline keep songs storage space empty cache clear cache song cache"),
     e(P::Lyrics, "Warn when lyrics are a close match", Some("Close matches"), "The note above lyrics found for a song under another name, that they may not be its own.", "close match wrong lyrics lyrics warning approximate fuzzy reupload uploaded"),
     e(P::Lyrics, "Open lyrics on", Some("Open lyrics on"), "Which source the lyrics open on. Every source is still asked.", "lyrics provider lyrics source lrclib genius musixmatch better lyrics karalyr synclrc happi synced lyrics"),
@@ -1683,6 +1687,21 @@ fn engine_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
                 .on_disabled_hover_text("In the Kotlin desktop, the phone and the terminal; not in this version yet.");
         });
         ui.label(RichText::new("The Noctorium engine is in the other Noctorium apps; this one uses the original.").font(theme::regular(12.0)).color(palette.faint));
+    });
+    group(ui, app, "Player", Some("What plays the music. Changes from the next song."), |ui| {
+        with_settings(app, actions, |s| {
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                changed |= ui.selectable_value(&mut s.own_player, false, "Standard player (mpv)").changed();
+                changed |= ui.selectable_value(&mut s.own_player, true, "Noctorium player").changed();
+            });
+            changed
+        });
+        ui.label(
+            RichText::new("mpv is the default. The Noctorium player is Noctorium's own, new and growing: no equaliser, booster, speed, crossfade, visualiser or song cache yet, and a song it cannot start plays on mpv.")
+                .font(theme::regular(12.0))
+                .color(palette.faint),
+        );
     });
     group(ui, app, "Song cache", Some("Each song kept once mpv has all of it, so playing it again starts at once and works with no internet. Never radio."), |ui| {
         with_settings(app, actions, |s| {

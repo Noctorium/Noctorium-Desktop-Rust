@@ -136,6 +136,9 @@ pub struct Settings {
     pub crossfade_seconds: u32,
     /// Each song kept on the disk once mpv has the whole of it; on by default. See [`crate::songcache`].
     pub song_cache: bool,
+    /// Songs play on Noctorium's own player rather than mpv, from the next song; off by default. As Base's
+    /// `noctoriumPlayer`.
+    pub own_player: bool,
     /// The most the kept songs take, in megabytes, before those played longest ago make room.
     pub song_cache_mb: u64,
     /// How much of a radio is the listener's own songs, out of a hundred; 0, all new. As Base's `radioFamiliarPercent`.
@@ -275,6 +278,7 @@ impl Default for Settings {
             sleep_fade_seconds: 0,
             crossfade_seconds: 0,
             song_cache: true,
+            own_player: false,
             song_cache_mb: crate::songcache::DEFAULT_MB,
             radio_mix: 0,
             youtube_history: true,

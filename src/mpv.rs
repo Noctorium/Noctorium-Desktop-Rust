@@ -11,9 +11,9 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -75,6 +75,32 @@ enum Cmd {
     Stop,
     SetPath(Option<PathBuf>),
     Crossfade(Duration),
+    /// Noctorium's own player came to the end of a song, said from here like mpv's ends.
+    OwnEnded { generation: u64, error: Option<String>, at_ms: i64 },
+}
+
+/// Noctorium's own player beside mpv: chosen in Settings, and followed from the next song. A song it cannot start
+/// plays on mpv instead. What it does not do yet -- the filters, speed, crossfade, the visualiser, keeping the song
+/// -- it leaves out.
+#[derive(Default)]
+struct Own {
+    wanted: AtomicBool,
+    /// Whether ours, not mpv, has the song now.
+    playing: AtomicBool,
+    player: OnceLock<noctorium_player::Player>,
+    levels: Mutex<Levels>,
+    /// The song ours was given: what mpv plays instead if ours cannot.
+    last: Mutex<Option<OwnPlay>>,
+}
+
+struct OwnPlay {
+    generation: u64,
+    url: String,
+    user_agent: Option<String>,
+    start_ms: i64,
+    paused: bool,
+    keep: Option<(PathBuf, PathBuf)>,
+    heard: bool,
 }
 
 /// What Settings offers for a crossfade, in seconds, Off first: as Base's `Crossfade.CHOICES`.
@@ -93,6 +119,7 @@ pub struct Engine {
     commands: Sender<Cmd>,
     state: Arc<Mutex<PlaybackState>>,
     generation: AtomicU64,
+    own: Arc<Own>,
 }
 
 impl Engine {
@@ -102,6 +129,7 @@ impl Engine {
         notify: impl Fn(EngineEvent) + Send + 'static,
     ) -> Engine {
         let (commands, receiver) = channel::<Cmd>();
+        let own = Arc::new(Own { levels: Mutex::new(levels.clone()), ..Default::default() });
         let state = Arc::new(Mutex::new(PlaybackState::default()));
         let shared = state.clone();
         std::thread::Builder::new()
@@ -135,11 +163,32 @@ impl Engine {
             commands,
             state,
             generation: AtomicU64::new(0),
+            own,
         }
     }
 
     pub fn state(&self) -> PlaybackState {
+        if self.own.playing.load(Ordering::SeqCst) {
+            if let Some(player) = self.own.player.get() {
+                return own_state(&player.state(), self.generation.load(Ordering::SeqCst));
+            }
+        }
         self.state.lock().unwrap().clone()
+    }
+
+    /// Whether songs are to play on Noctorium's own player rather than mpv, from the next song.
+    pub fn set_own_player(&self, on: bool) {
+        self.own.wanted.store(on, Ordering::SeqCst);
+    }
+
+    /// Ours, started the first time it is wanted, with a thread that tells the window when a song ends.
+    fn own_player(&self) -> &noctorium_player::Player {
+        self.own.player.get_or_init(|| {
+            let own = self.own.clone();
+            let commands = self.commands.clone();
+            let _ = std::thread::Builder::new().name("own-player".into()).spawn(move || watch_own(own, commands));
+            noctorium_player::Player::new()
+        })
     }
 
     /// Plays `url`, and returns the number the song's end will be reported under.
@@ -151,6 +200,34 @@ impl Engine {
     /// second: see [`crate::songcache`].
     pub fn play_keeping(&self, url: String, user_agent: Option<String>, start_ms: i64, paused: bool, keep: Option<(PathBuf, PathBuf)>) -> u64 {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.own.wanted.load(Ordering::SeqCst) {
+            // mpv silent first: two players never sound at once.
+            let _ = self.commands.send(Cmd::Stop);
+            let player = self.own_player();
+            let levels = self.own.levels.lock().unwrap().clone();
+            player.set_volume(levels.volume.min(1.0));
+            player.set_muted(levels.muted);
+            player.set_looping(levels.looping);
+            let source = if std::path::Path::new(&url).is_file() {
+                noctorium_player::Source::File(PathBuf::from(&url))
+            } else {
+                noctorium_player::Source::Http {
+                    url: url.clone(),
+                    headers: user_agent.iter().map(|agent| ("User-Agent".to_string(), agent.clone())).collect(),
+                }
+            };
+            // Held while ours is told, so the watcher never reads the last song's end as this one's.
+            let mut last = self.own.last.lock().unwrap();
+            player.play(source, start_ms.max(0) as u64, paused, 0);
+            *last = Some(OwnPlay { generation, url, user_agent, start_ms, paused, keep, heard: false });
+            self.own.playing.store(true, Ordering::SeqCst);
+            return generation;
+        }
+        if self.own.playing.swap(false, Ordering::SeqCst) {
+            if let Some(player) = self.own.player.get() {
+                player.stop();
+            }
+        }
         let _ = self.commands.send(Cmd::Play {
             generation,
             url,
@@ -162,21 +239,48 @@ impl Engine {
         generation
     }
 
+    /// Ours, while it has the song.
+    fn own_now(&self) -> Option<&noctorium_player::Player> {
+        self.own.playing.load(Ordering::SeqCst).then(|| self.own.player.get()).flatten()
+    }
+
     pub fn set_paused(&self, paused: bool) {
-        let _ = self.commands.send(Cmd::Pause(paused));
+        match self.own_now() {
+            Some(player) if paused => player.pause(),
+            Some(player) => player.resume(),
+            None => {
+                let _ = self.commands.send(Cmd::Pause(paused));
+            }
+        }
     }
 
     pub fn seek(&self, position_ms: i64) {
-        let _ = self.commands.send(Cmd::Seek(position_ms));
+        match self.own_now() {
+            Some(player) => player.seek(position_ms.max(0) as u64),
+            None => {
+                let _ = self.commands.send(Cmd::Seek(position_ms));
+            }
+        }
     }
 
     pub fn set_levels(&self, levels: Levels) {
+        if let Some(player) = self.own.player.get() {
+            player.set_volume(levels.volume.min(1.0));
+            player.set_muted(levels.muted);
+            player.set_looping(levels.looping);
+        }
+        *self.own.levels.lock().unwrap() = levels.clone();
         let _ = self.commands.send(Cmd::Levels(levels));
     }
 
     /// Lets go of whatever is playing: the player goes idle with nothing loaded.
     pub fn stop(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
+        if self.own.playing.swap(false, Ordering::SeqCst) {
+            if let Some(player) = self.own.player.get() {
+                player.stop();
+            }
+        }
         let _ = self.commands.send(Cmd::Stop);
     }
 
@@ -187,6 +291,64 @@ impl Engine {
     /// How long a song playing fades out under the next one played; zero for none.
     pub fn set_crossfade(&self, seconds: u32) {
         let _ = self.commands.send(Cmd::Crossfade(Duration::from_secs(seconds as u64)));
+    }
+}
+
+/// Ours' state as the window reads mpv's.
+fn own_state(now: &noctorium_player::State, generation: u64) -> PlaybackState {
+    use noctorium_player::Status as S;
+    PlaybackState {
+        status: match now.status {
+            S::Loading => Status::Loading,
+            S::Playing => Status::Playing,
+            S::Paused => Status::Paused,
+            S::Idle | S::Ended | S::Error => Status::Idle,
+        },
+        position_ms: now.position_ms as i64,
+        duration_ms: now.duration_ms as i64,
+        format: now.format.as_ref().map(|f| format!("{} {:.1} kHz", f.codec, f.rate as f64 / 1000.0).replace(".0 kHz", " kHz")),
+        generation,
+        ..Default::default()
+    }
+}
+
+/// Watches ours for the end of each song: told to the window as mpv's ends are, or, for a song ours could not start
+/// at all, played on mpv instead.
+fn watch_own(own: Arc<Own>, commands: Sender<Cmd>) {
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        if !own.playing.load(Ordering::SeqCst) {
+            continue;
+        }
+        let Some(player) = own.player.get() else { continue };
+        let mut last = own.last.lock().unwrap();
+        let now = player.state();
+        let Some(song) = last.as_mut() else { continue };
+        let at_ms = now.position_ms as i64;
+        let sent = match now.status {
+            noctorium_player::Status::Playing | noctorium_player::Status::Paused => {
+                song.heard = true;
+                continue;
+            }
+            noctorium_player::Status::Ended => commands.send(Cmd::OwnEnded { generation: song.generation, error: None, at_ms }),
+            noctorium_player::Status::Error if !song.heard => commands.send(Cmd::Play {
+                generation: song.generation,
+                url: song.url.clone(),
+                user_agent: song.user_agent.clone(),
+                start_ms: song.start_ms,
+                paused: song.paused,
+                keep: song.keep.take(),
+            }),
+            noctorium_player::Status::Error => {
+                let why = now.error.as_ref().map(|e| e.message().to_string()).unwrap_or_else(|| "The song stopped.".into());
+                commands.send(Cmd::OwnEnded { generation: song.generation, error: Some(why), at_ms })
+            }
+            _ => continue,
+        };
+        own.playing.store(false, Ordering::SeqCst);
+        if sent.is_err() {
+            return;
+        }
     }
 }
 
@@ -298,6 +460,7 @@ impl Worker {
             }
             Cmd::SetPath(path) => self.mpv = path,
             Cmd::Crossfade(fade) => self.crossfade = fade,
+            Cmd::OwnEnded { generation, error, at_ms } => (self.notify)(EngineEvent::Ended { generation, error, at_ms }),
         }
     }
 
