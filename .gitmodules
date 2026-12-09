@@ -1,0 +1,3 @@
+[submodule "noctorium-player"]
+	path = noctorium-player
+	url = https://github.com/Noctorium/noctorium-player.git

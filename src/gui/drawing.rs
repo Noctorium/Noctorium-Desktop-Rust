@@ -225,6 +225,7 @@ pub fn paint_motes(painter: &egui::Painter, rect: Rect, motes: &[crate::customis
 
 /// [motion] over [rect] at this moment, in [accent] and [base]; while [moving] it asks to be drawn again in about a
 /// thirtieth of a second, and otherwise stands still at its first moment.
+#[allow(clippy::too_many_arguments)]
 pub fn paint_motion(ctx: &egui::Context, painter: &egui::Painter, rect: Rect, motion: crate::customise::PageMotion, beat: f32, accent: Color32, base: Color32, moving: bool) {
     if motion == crate::customise::PageMotion::None {
         return;

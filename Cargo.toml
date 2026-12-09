@@ -74,9 +74,8 @@ crc32fast = "1"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 qrcode = { version = "0.14", default-features = false }
-# Noctorium's own player, the choice beside mpv. shortcut: the folder beside this one, until noctorium-player v0.1.0
-# is published; then `git = "https://github.com/Noctorium/noctorium-player", tag = "v0.1.0"`.
-noctorium-player = { path = "../noctorium-player" }
+# Noctorium's own player, the choice beside mpv: the noctorium-player submodule, compiled in from source.
+noctorium-player = { path = "noctorium-player" }
 
 # Noctorium's icon in the tray, for while the window is closed and the music is not. Windows and the Mac;
 # on Linux it would need GTK's development files to build, and desktops there vary in whether they show one.

@@ -1411,6 +1411,20 @@ impl Capture {
     }
 }
 
+/// [`text`] as a QR code picture, four pixels a module, black on white.
+fn qr_image(text: &str) -> Option<Image> {
+    let (width, dark) = crate::together::qr_modules(text)?;
+    let scale = 4;
+    let side = (width * scale) as u32;
+    let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(side, side);
+    for (at, pixel) in pixels.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (at % (width * scale) / scale, at / (width * scale) / scale);
+        let v = if dark[y * width + x] { 0 } else { 255 };
+        *pixel = Rgba8Pixel { r: v, g: v, b: v, a: 255 };
+    }
+    Some(Image::from_rgba8(pixels))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1446,18 +1460,4 @@ mod tests {
         assert_eq!(rail_name(&Page::Remote("https://a".into())), "remote:https://a");
         assert_eq!(not_yet_name(&Page::Services), "Services");
     }
-}
-
-/// [`text`] as a QR code picture, four pixels a module, black on white.
-fn qr_image(text: &str) -> Option<Image> {
-    let (width, dark) = crate::together::qr_modules(text)?;
-    let scale = 4;
-    let side = (width * scale) as u32;
-    let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(side, side);
-    for (at, pixel) in pixels.make_mut_slice().iter_mut().enumerate() {
-        let (x, y) = (at % (width * scale) / scale, at / (width * scale) / scale);
-        let v = if dark[y * width + x] { 0 } else { 255 };
-        *pixel = Rgba8Pixel { r: v, g: v, b: v, a: 255 };
-    }
-    Some(Image::from_rgba8(pixels))
 }

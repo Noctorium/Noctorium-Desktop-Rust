@@ -136,7 +136,7 @@ mod tests {
             .map(|i| {
                 let t = i as f32 / 16_000.0;
                 let step = (t * 4.0) as usize;
-                let v: f32 = notes.iter().enumerate().filter(|(n, _)| (step + n) % 3 != 0).map(|(_, f)| (std::f32::consts::TAU * f * t).sin() / 5.0).sum();
+                let v: f32 = notes.iter().enumerate().filter(|(n, _)| !(step + n).is_multiple_of(3)).map(|(_, f)| (std::f32::consts::TAU * f * t).sin() / 5.0).sum();
                 (v * 20_000.0) as i16
             })
             .collect();
@@ -166,7 +166,7 @@ mod tests {
     fn recognises_a_real_recording() {
         let Ok(path) = std::env::var("NOCTORIUM_SONGFIND_CLIP") else { return };
         let bytes = std::fs::read(path).unwrap();
-        let samples: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        let samples: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
         let song = identify(&samples).unwrap();
         println!("{song:?}");
         assert!(song.is_some());
