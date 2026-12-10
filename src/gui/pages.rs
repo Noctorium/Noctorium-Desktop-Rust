@@ -521,7 +521,70 @@ fn people_section(ui: &mut egui::Ui, app: &App, username: &str, inputs: &mut Inp
     if let Some(why) = &people.error {
         ui.label(RichText::new(why).color(palette.error));
     }
-    let row = |ui: &mut egui::Ui, person: &crate::people::Person, opened: bool, actions: &mut Vec<Action>| {
+    people_found(ui, app, inputs, actions);
+}
+
+/// The profile opened, with what they listen to, and the people found or listed.
+fn people_found(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<Action>) {
+    let palette = app.palette;
+    let people = &app.people;
+    if let Some(person) = &people.opened {
+        person_row(ui, app, person, true, actions);
+        person_listening(ui, app, person, inputs, actions);
+        ui.separator();
+    }
+    for person in &people.found {
+        person_row(ui, app, person, false, actions);
+    }
+    if people.asked && !people.loading && people.found.is_empty() && people.error.is_none() {
+        ui.label(RichText::new(people.nobody()).color(palette.faint));
+    }
+}
+
+/// What an opened profile's owner plays now and played last, where they let it be seen.
+fn person_listening(ui: &mut egui::Ui, app: &App, person: &crate::people::Person, inputs: &mut Inputs, actions: &mut Vec<Action>) {
+    let palette = app.palette;
+    if person.visible == Some(false) {
+        return;
+    }
+    let Some(plays) = &person.recent_plays else {
+        ui.label(RichText::new(format!("{} keeps what they listen to to themselves.", person.name)).color(palette.subtext));
+        return;
+    };
+    ui.label(RichText::new("Now playing").font(theme::bold(14.0)).color(palette.text));
+    match &person.now_playing {
+        None => {
+            ui.label(RichText::new("Nothing right now.").color(palette.subtext));
+        }
+        Some(now) => {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(&now.title).color(palette.text));
+                    ui.label(RichText::new(&now.artist).color(palette.subtext));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    // Played here: the same words searched as Music.
+                    if secondary(ui, &palette, "Play it here").clicked() {
+                        inputs.search = format!("{} {}", now.artist, now.title).trim().to_string();
+                        actions.push(Action::SetSearchKind(super::SearchKind::Music));
+                        actions.push(Action::Search);
+                    }
+                });
+            });
+        }
+    }
+    if !plays.is_empty() {
+        ui.add_space(6.0);
+        ui.label(RichText::new("Recently played").font(theme::bold(14.0)).color(palette.text));
+        for play in plays {
+            ui.label(RichText::new(format!("{} · {}", play.title, play.artist)).color(palette.subtext));
+        }
+    }
+}
+
+fn person_row(ui: &mut egui::Ui, app: &App, person: &crate::people::Person, opened: bool, actions: &mut Vec<Action>) {
+    let palette = app.palette;
+    {
         ui.horizontal(|ui| {
             let picture = avatar(ui, &palette, person.avatar_url.as_deref(), &person.name, if opened { 48.0 } else { 36.0 });
             let words = ui
@@ -548,16 +611,6 @@ fn people_section(ui: &mut egui::Ui, app: &App, username: &str, inputs: &mut Inp
                 }
             });
         });
-    };
-    if let Some(person) = &people.opened {
-        row(ui, person, true, actions);
-        ui.separator();
-    }
-    for person in &people.found {
-        row(ui, person, false, actions);
-    }
-    if people.asked && !people.loading && people.found.is_empty() && people.error.is_none() {
-        ui.label(RichText::new(people.nobody()).color(palette.faint));
     }
 }
 
@@ -772,13 +825,6 @@ fn search(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<A
         ui.label(RichText::new("Search").font(theme::bold(28.0)).color(palette.text));
         ui.add_space(10.0);
         super::radio::kind_picker(ui, app, false, actions);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let label = if app.song_finding { "Listening…" } else { "Song Find" };
-            let button = ui.add_enabled(!app.song_finding, egui::Button::new(RichText::new(label).color(palette.text)));
-            if button.on_hover_text("Find the song playing near you, from the microphone").clicked() {
-                actions.push(Action::SongFind);
-            }
-        });
     });
     ui.add_space(10.0);
     let radio = app.search_kind == super::SearchKind::Radio;
@@ -798,6 +844,8 @@ fn search(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<A
                     "A playlist's name or a mood: “lofi”, “gym”, “90s hits”"
                 } else if app.search_kind == super::SearchKind::Lyrics {
                     "A line of the words: “waiting in a car, waiting for a ride in the dark”"
+                } else if app.search_kind == super::SearchKind::Users {
+                    "A username or a name: see what they are listening to"
                 } else {
                     "Songs, artists, or a YouTube or SoundCloud link — !sc, !ytm, !yt, !all"
                 };
@@ -830,6 +878,18 @@ fn search(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<A
         actions.push(Action::Search);
     }
     ui.add_space(8.0);
+    if app.search_kind == super::SearchKind::Users {
+        if app.people.loading {
+            ui.add(egui::Spinner::new().color(palette.accent));
+        }
+        if let Some(why) = &app.people.error {
+            ui.label(RichText::new(why).color(palette.error));
+        }
+        if app.people.searching() || app.people.opened.is_some() {
+            people_found(ui, app, inputs, actions);
+        }
+        return;
+    }
     if radio {
         // A country to narrow the stations to, where the service chips would be.
         super::radio::country_picker(ui, app, inputs, actions);
@@ -3103,30 +3163,35 @@ fn visualiser(ui: &mut egui::Ui, app: &App, width: f32, height: f32, analysis: O
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     let painter = ui.painter_at(rect);
     let bands = analysis.map(|a| a.bands.clone()).unwrap_or_default();
-    let count = 10;
-    let gap = 6.0;
-    let bar_width = (width - gap * (count as f32 - 1.0)) / count as f32;
-    let id = egui::Id::new("visualiser-eased");
-    let mut eased: Vec<f32> = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| vec![0.0; count]);
-    for (i, value) in eased.iter_mut().enumerate() {
-        let target = bands.get(i).copied().unwrap_or(0.0);
-        // Up at once, down gently, as a meter falls.
-        *value = if target > *value { target } else { *value + (target - *value) * 0.18 };
-    }
+    // Base's shared motion: many bars eased up, falling under gravity, caps held a moment.
+    let id = egui::Id::new("visualiser-motion");
+    let mut motion: crate::sound_motion::Motion = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| crate::sound_motion::Motion::new(crate::sound_motion::DEFAULT_BARS));
+    motion.step(&bands, ui.input(|i| i.unstable_dt), !ui.ctx().style().animation_time.eq(&0.0));
     let style = app.settings.looks.visualiser;
     if style != crate::looks::VisualiserStyle::Bars {
-        super::drawing::visualiser(&painter, rect, style, &eased, palette.accent, palette.line);
-        ui.data_mut(|d| d.insert_temp(id, eased));
+        super::drawing::visualiser(&painter, rect, style, &motion.bars, palette.accent, palette.line);
+        ui.data_mut(|d| d.insert_temp(id, motion));
         return;
     }
-    for (i, value) in eased.iter().enumerate() {
-        let height = (value * rect.height()).max(3.0);
-        let x = rect.left() + i as f32 * (bar_width + gap);
-        let bar = egui::Rect::from_min_max(egui::pos2(x, rect.bottom() - height), egui::pos2(x + bar_width, rect.bottom()));
-        let colour = theme::mix(palette.wash(0.55), palette.accent, *value);
-        painter.rect_filled(bar, egui::CornerRadius::same(theme::corner(4)), colour);
+    // Thin rounded bars, a dot at rest, brighter as they rise, with a cap held over each.
+    let pitch = width / motion.bars.len() as f32;
+    let wide = (pitch * 0.6).max(1.0);
+    let cap_high = (wide * 0.5).clamp(1.5, 3.0);
+    let usable = (rect.height() - cap_high * 2.5).max(1.0);
+    for (i, value) in motion.bars.iter().enumerate() {
+        let level = value.clamp(0.0, 1.0);
+        let x = rect.left() + i as f32 * pitch + (pitch - wide) / 2.0;
+        let tall = (usable * level).max(wide);
+        let bar = egui::Rect::from_min_max(egui::pos2(x, rect.bottom() - tall), egui::pos2(x + wide, rect.bottom()));
+        let colour = if level <= 0.01 { palette.line } else { theme::mix(palette.accent, egui::Color32::WHITE, 0.3 * level).gamma_multiply(0.55 + 0.45 * level) };
+        painter.rect_filled(bar, egui::CornerRadius::same((wide / 2.0) as u8), colour);
+        let cap = motion.caps[i].clamp(0.0, 1.0);
+        if cap > level + 0.02 {
+            let top = rect.bottom() - usable * cap - cap_high * 2.0;
+            painter.rect_filled(egui::Rect::from_min_size(egui::pos2(x, top), vec2(wide, cap_high)), egui::CornerRadius::same((cap_high / 2.0) as u8), palette.accent.gamma_multiply(0.85));
+        }
     }
-    ui.data_mut(|d| d.insert_temp(id, eased));
+    ui.data_mut(|d| d.insert_temp(id, motion));
 }
 
 /// Left and right, as a mixing desk shows them: green, then amber, then red near the top.

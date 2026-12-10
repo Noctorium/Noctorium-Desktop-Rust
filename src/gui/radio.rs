@@ -24,10 +24,12 @@ pub enum SearchKind {
     Playlists,
     /// A line of a song's words: YouTube Music's song search finds songs by their lyrics too.
     Lyrics,
+    /// People on Noctorium, each opening their profile with what they play: see [`crate::people`].
+    Users,
 }
 
 impl SearchKind {
-    pub const ALL: [SearchKind; 5] = [SearchKind::Music, SearchKind::Radio, SearchKind::Artists, SearchKind::Playlists, SearchKind::Lyrics];
+    pub const ALL: [SearchKind; 6] = [SearchKind::Music, SearchKind::Radio, SearchKind::Artists, SearchKind::Playlists, SearchKind::Lyrics, SearchKind::Users];
 
     pub fn display_name(self) -> &'static str {
         match self {
@@ -36,6 +38,7 @@ impl SearchKind {
             SearchKind::Artists => "Artists",
             SearchKind::Playlists => "Playlists",
             SearchKind::Lyrics => "Lyrics",
+            SearchKind::Users => "Users",
         }
     }
 
@@ -47,6 +50,7 @@ impl SearchKind {
             SearchKind::Artists => "Artists, each opening their page on their service",
             SearchKind::Playlists => "Playlists from YouTube Music and SoundCloud",
             SearchKind::Lyrics => "A line of the words, and YouTube Music finds the song",
+            SearchKind::Users => "People on Noctorium, and what they are listening to",
         }
     }
 
@@ -57,7 +61,8 @@ impl SearchKind {
             SearchKind::Radio => SearchKind::Artists,
             SearchKind::Artists => SearchKind::Playlists,
             SearchKind::Playlists => SearchKind::Lyrics,
-            SearchKind::Lyrics => SearchKind::Music,
+            // Users is on the Search page only, not the quick bar's round.
+            SearchKind::Lyrics | SearchKind::Users => SearchKind::Music,
         }
     }
 }
@@ -150,7 +155,7 @@ fn paint_kind(painter: &Painter, rect: Rect, kind: SearchKind, colour: Color32) 
     match kind {
         SearchKind::Music => paint_note(painter, rect, colour),
         SearchKind::Radio => paint_radio(painter, rect, colour),
-        SearchKind::Artists => paint_person(painter, rect, colour),
+        SearchKind::Artists | SearchKind::Users => paint_person(painter, rect, colour),
         SearchKind::Playlists => paint_list(painter, rect, colour),
         SearchKind::Lyrics => paint_quote(painter, rect, colour),
     }
@@ -231,7 +236,8 @@ pub fn kind_picker(ui: &mut Ui, app: &App, quick: bool, actions: &mut Vec<Action
         popup = popup.open(true);
     }
     popup.show(|ui| {
-        for option in SearchKind::ALL {
+        // Users needs a Noctorium account, and the Search page's room.
+        for option in SearchKind::ALL.into_iter().filter(|k| *k != SearchKind::Users || (!quick && app.account.is_some())) {
             let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width().max(290.0), 46.0), Sense::click());
             if row.hovered() {
                 ui.painter().rect_filled(rect, CornerRadius::same(theme::corner(6)), palette.wash(0.08));
@@ -404,6 +410,7 @@ pub fn quick_footer(kind: SearchKind, blank: bool) -> String {
         (SearchKind::Radio, _) => format!("↑↓ choose  ·  Enter tune in  ·  {command}+F again for Artists  ·  Esc close"),
         (SearchKind::Artists, _) => format!("Enter lists the artists on Search  ·  {command}+F again for Playlists  ·  Esc close"),
         (SearchKind::Playlists, _) => format!("Enter lists the playlists on Search  ·  {command}+F again for Lyrics  ·  Esc close"),
+        (SearchKind::Users, _) => format!("Users are found on Search  ·  {command}+F again for Music  ·  Esc close"),
         (SearchKind::Lyrics, _) => format!("↑↓ choose  ·  Enter play  ·  a line of the words  ·  {command}+F again for Music  ·  Esc close"),
         (SearchKind::Music, true) => format!("{command}+F again for Radio  ·  start or end with !ytm, !sc or !yt for one service"),
         (SearchKind::Music, false) => format!("↑↓ choose  ·  Enter play  ·  {command}+F again for Radio  ·  Esc close"),

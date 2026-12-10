@@ -1,14 +1,12 @@
-//! Song Find: twelve seconds of the microphone, Shazam's fingerprint of it, and Shazam asked which song it is,
+//! Shazam's fingerprint of twelve seconds of sound (a TikTok sound nobody named), and Shazam asked which song it is,
 //! as Noctorium Song Find does (the algorithm SongRec worked out, GPL-3.0). Only the fingerprint leaves the
 //! computer, never the sound; Shazam's endpoint is not an official service, so it may change without warning.
 
 pub mod signature;
 pub mod tiktok;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde_json::{json, Value};
 use signature::{Generator, SAMPLE_RATE};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const SECONDS: u64 = 12;
@@ -18,54 +16,6 @@ pub const SECONDS: u64 = 12;
 pub struct FoundSong {
     pub title: String,
     pub artist: String,
-}
-
-/// The microphone for [SECONDS], as 16 kHz mono.
-pub fn record_microphone() -> Result<Vec<i16>, String> {
-    let device = cpal::default_host()
-        .default_input_device()
-        .ok_or("There is no microphone. Plug one in, or allow Noctorium to use it.")?;
-    let supported = device.default_input_config().map_err(|e| explain(e.to_string()))?;
-    let (rate, channels) = (supported.sample_rate(), supported.channels() as usize);
-    let gathered: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
-    macro_rules! stream_of {
-        ($t:ty) => {{
-            let gathered = gathered.clone();
-            device.build_input_stream::<$t, _, _>(
-                supported.config(),
-                move |data: &[$t], _| {
-                    let mut out = gathered.lock().unwrap();
-                    for frame in data.chunks(channels) {
-                        out.push(frame.iter().map(|&s| <f32 as cpal::FromSample<$t>>::from_sample_(s)).sum::<f32>() / channels as f32);
-                    }
-                },
-                |_| {},
-                Some(Duration::from_secs(5)),
-            )
-        }};
-    }
-    let stream = match supported.sample_format() {
-        cpal::SampleFormat::F32 => stream_of!(f32),
-        cpal::SampleFormat::I16 => stream_of!(i16),
-        cpal::SampleFormat::I32 => stream_of!(i32),
-        cpal::SampleFormat::U16 => stream_of!(u16),
-        other => return Err(format!("The microphone gives sound as {other}, which is not read here.")),
-    }
-    .map_err(|e| explain(e.to_string()))?;
-    stream.play().map_err(|e| explain(e.to_string()))?;
-    std::thread::sleep(Duration::from_secs(SECONDS));
-    drop(stream);
-    let samples = std::mem::take(&mut *gathered.lock().unwrap());
-    Ok(to_16k(&samples, rate))
-}
-
-fn explain(why: String) -> String {
-    let lower = why.to_lowercase();
-    if lower.contains("permission") || lower.contains("denied") || lower.contains("access") {
-        format!("Noctorium may not use the microphone ({why}). Allow it in the system's privacy settings, then try again.")
-    } else {
-        format!("The microphone could not be recorded ({why}).")
-    }
 }
 
 /// Mono samples at `rate` as 16 kHz: each output sample the mean of the input samples it covers, which is

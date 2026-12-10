@@ -51,6 +51,7 @@ pub mod store;
 pub mod theme;
 pub mod tidal;
 pub mod people;
+pub mod sound_motion;
 pub mod together;
 pub mod tools;
 pub mod tray;

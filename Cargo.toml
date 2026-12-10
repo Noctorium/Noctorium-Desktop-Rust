@@ -1,6 +1,6 @@
 [package]
 name = "noctorium"
-version = "0.57.0"
+version = "0.58.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Noctorium, the music player for YouTube Music and SoundCloud, written in Rust"
@@ -67,7 +67,7 @@ keyring = "4"
 regex = "1"
 # The hour on the listener's own clock, for the greeting.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-# Song Find: the microphone, and Shazam's fingerprint of it.
+# Sound out for the look previews; Shazam's fingerprint of a TikTok sound.
 cpal = "0.18"
 rustfft = "6"
 crc32fast = "1"

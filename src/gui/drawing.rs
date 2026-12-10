@@ -100,8 +100,10 @@ pub fn visualiser(painter: &egui::Painter, rect: Rect, style: VisualiserStyle, b
             painter.add(Shape::line(points, Stroke::new(2.0_f32, accent)));
         }
         VisualiserStyle::Mirror => {
-            let all: Vec<f32> = bands.iter().rev().chain(bands.iter()).copied().collect();
-            let gap = 3.0;
+            // Every other bar, each way from the middle: room between them however many come.
+            let half: Vec<f32> = bands.iter().step_by(2).copied().collect();
+            let all: Vec<f32> = half.iter().rev().chain(half.iter()).copied().collect();
+            let gap = rect.width() / all.len() as f32 * 0.4;
             let wide = ((rect.width() - gap * (all.len() - 1) as f32) / all.len() as f32).max(1.0);
             painter.line_segment([rect.left_center(), rect.right_center()], Stroke::new(1.0_f32, quiet));
             for (i, band) in all.iter().enumerate() {
@@ -112,6 +114,7 @@ pub fn visualiser(painter: &egui::Painter, rect: Rect, style: VisualiserStyle, b
             }
         }
         VisualiserStyle::Dots => {
+            let bands: Vec<f32> = bands.iter().step_by(2).copied().collect();
             let across = rect.width() / bands.len() as f32;
             let rows = (rect.height() / across.min(10.0)).floor().max(3.0) as usize;
             let step = rect.height() / rows as f32;
@@ -131,12 +134,13 @@ pub fn visualiser(painter: &egui::Painter, rect: Rect, style: VisualiserStyle, b
             let inner = most * 0.52;
             let middle = rect.center();
             painter.circle_stroke(middle, inner, Stroke::new(1.0_f32, quiet));
-            // Two rays to a band, each between its neighbours, so it reads as a ring rather than as ten spikes.
-            let rays = round.len() * 2;
+            // Two rays to a band where there are few, each between its neighbours, so it reads as a ring rather than as spikes.
+            let rays = if round.len() < 40 { round.len() * 2 } else { round.len() };
             let thick = (std::f32::consts::TAU * inner / rays as f32 * 0.5).clamp(1.0, 5.0);
             for ray in 0..rays {
-                let here = round[ray / 2];
-                let band = (if ray % 2 == 0 { here } else { (here + round[(ray / 2 + 1) % round.len()]) / 2.0 }).clamp(0.0, 1.0);
+                let per = rays / round.len();
+                let here = round[ray / per];
+                let band = (if ray % per == 0 { here } else { (here + round[(ray / per + 1) % round.len()]) / 2.0 }).clamp(0.0, 1.0);
                 let way = Vec2::angled(std::f32::consts::TAU * ray as f32 / rays as f32 - std::f32::consts::FRAC_PI_2);
                 let reach = inner + (most - inner - thick) * band + thick;
                 painter.line_segment([middle + way * inner, middle + way * reach], Stroke::new(thick, accent.gamma_multiply(0.5 + 0.5 * band)));

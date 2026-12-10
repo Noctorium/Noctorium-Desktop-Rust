@@ -25,6 +25,23 @@ pub struct Person {
     pub followers: Option<i64>,
     #[serde(default)]
     pub followed: Option<i64>,
+    /// What they play now; none when nothing, or where it may not be seen.
+    #[serde(default)]
+    pub now_playing: Option<Playing>,
+    /// Their last plays, newest first; none where they may not be seen or are not shared.
+    #[serde(default)]
+    pub recent_plays: Option<Vec<Playing>>,
+}
+
+/// A song somebody plays or played, as their player said it.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Playing {
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub artwork_url: Option<String>,
 }
 
 impl Person {

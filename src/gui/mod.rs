@@ -357,8 +357,6 @@ pub enum Action {
     SetSearchKind(SearchKind),
     /// Music to Radio and back: what Ctrl+F does a second time, in the quick search bar.
     ToggleSearchKind,
-    /// Song Find: the microphone for twelve seconds, and the song Shazam names searched for. See [`crate::songfind`].
-    SongFind,
     /// The visualiser large over Now playing's cover, or the cover again.
     ToggleBigVisualiser,
     /// The country radio is looked for in, by its ISO code; None for the whole world.
@@ -461,7 +459,6 @@ pub enum Event {
     /// A mood's or an artist's radio, its songs found.
     RadioFound { name: String, result: Result<Vec<Track>, String> },
     Stations { id: u64, result: Result<Vec<Track>, String> },
-    SongFound(Result<Option<crate::songfind::FoundSong>, String>),
     TikTok(Result<crate::songfind::tiktok::Outcome, String>),
     RadioCountries(Result<Vec<crate::radio::RadioCountry>, String>),
     Lyrics { key: String, result: Result<Option<Lyrics>, String> },
@@ -737,8 +734,6 @@ pub struct App {
     /// Songs or radio stations: Music unless the listener picks Radio, and Music again each time Noctorium
     /// starts -- a search box that had quietly stayed on radio would read as every service having gone quiet.
     pub search_kind: SearchKind,
-    /// Song Find is listening or asking Shazam, so its button does not start a second.
-    pub song_finding: bool,
     /// The visualiser button's view: the sound large where Now playing's cover was.
     pub visualiser_open: bool,
     radio_browser: crate::radio::RadioBrowser,
@@ -1057,7 +1052,6 @@ impl App {
             setup_step: crate::setup::Step::Welcome,
             setup_quick: true,
             search_kind: SearchKind::Music,
-            song_finding: false,
             visualiser_open: false,
             radio_browser: crate::radio::RadioBrowser::default(),
             radio_country: None,
@@ -1384,8 +1378,22 @@ impl App {
         }
     }
 
+    fn find_people(&mut self, query: String, list: crate::people::List) {
+        let Some((_, token)) = self.account.clone() else { return };
+        let id = self.people.id + 1;
+        self.people = crate::people::People { query, list, id, loading: true, asked: true, ..Default::default() };
+        let path = self.people.path();
+        self.spawn(move || Event::PeopleFound { id, result: crate::people::list(&token, &path) });
+    }
+
     fn run_search(&mut self) {
         let text = self.inputs.search.trim().to_string();
+        if self.search_kind == SearchKind::Users {
+            let list = self.people.list;
+            self.find_people(text, list);
+            self.open(Page::Search);
+            return;
+        }
         if self.search_kind == SearchKind::Radio {
             self.search_radio(text);
             self.open(Page::Search);
@@ -2791,20 +2799,6 @@ impl App {
                     self.search.playlists = Some(result);
                 }
             }
-            // The song found is searched for as Music, so it is the first song on Search, to play or queue.
-            Event::SongFound(result) => {
-                self.song_finding = false;
-                match result {
-                    Ok(Some(song)) => {
-                        self.toast(format!("Song Find: {} by {}", song.title, song.artist), false);
-                        self.search_kind = SearchKind::Music;
-                        self.inputs.search = format!("{} {}", song.artist, song.title).trim().to_string();
-                        self.run_search();
-                    }
-                    Ok(None) => self.toast("Song Find: no song was recognised. Try again closer to the music.", true),
-                    Err(why) => self.toast(why, true),
-                }
-            }
             // The song, or the sound nobody knew (kept as a download, named by its caption), goes into "From TikTok".
             Event::TikTok(result) => {
                 let track = match result {
@@ -3654,13 +3648,7 @@ impl App {
             action
         };
         match action {
-            Action::People { query, list } => {
-                let Some((_, token)) = self.account.clone() else { return };
-                let id = self.people.id + 1;
-                self.people = crate::people::People { query, list, id, loading: true, asked: true, ..Default::default() };
-                let path = self.people.path();
-                self.spawn(move || Event::PeopleFound { id, result: crate::people::list(&token, &path) });
-            }
+            Action::People { query, list } => self.find_people(query, list),
             Action::OpenPerson(None) => self.people.opened = None,
             Action::OpenPerson(Some(username)) => {
                 let Some((_, token)) = self.account.clone() else { return };
@@ -4988,13 +4976,6 @@ impl App {
             Action::SetSearchKind(kind) => self.set_search_kind(kind),
             Action::CaptureMenu(menu) => self.capture_menu = menu,
             Action::ToggleSearchKind => self.set_search_kind(self.search_kind.other()),
-            Action::SongFind => {
-                if !self.song_finding {
-                    self.song_finding = true;
-                    self.toast(format!("Song Find is listening for {} seconds…", crate::songfind::SECONDS), false);
-                    self.spawn(|| Event::SongFound(crate::songfind::record_microphone().and_then(|samples| crate::songfind::identify(&samples))));
-                }
-            }
             Action::SetRadioCountry(code) => {
                 if self.radio_country != code {
                     self.radio_country = code;

@@ -169,14 +169,6 @@ export component SearchPage inherits Page {
                 }
             }
             Rectangle { horizontal-stretch: 1; }
-            // The song playing nearby, from the microphone: it comes back as this page's first song.
-            SecondaryButton {
-                text: "Song Find";
-                icon: Icons.search;
-                clicked => {
-                    Bridge.act("song-find", "");
-                }
-            }
         }
         if root.hint != "": Text {
             text: root.hint;
