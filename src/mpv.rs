@@ -58,6 +58,8 @@ pub struct Levels {
     pub speed: f32,
     pub looping: bool,
     pub filters: String,
+    /// Each song kept measured for "Even out loudness": see [`crate::levels`].
+    pub measure_levels: bool,
 }
 
 enum Cmd {
@@ -699,7 +701,11 @@ impl Worker {
                         // Times, not "no": the "no" mpv's manual offers writes nothing in mpv 0.42.
                         let written = connection.request(serde_json::json!(["dump-cache", 0, end + 1.0, part.to_string_lossy()]));
                         if written.is_some() {
-                            crate::songcache::finish(&part, &whole);
+                            if crate::songcache::finish(&part, &whole) && self.levels.measure_levels {
+                                if let Some(mpv) = self.mpv.clone() {
+                                    std::thread::spawn(move || crate::levels::measure(&mpv, &whole));
+                                }
+                            }
                         } else {
                             let _ = std::fs::remove_file(&part);
                         }

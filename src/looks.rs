@@ -765,6 +765,10 @@ pub struct Looks {
     pub sidebar_icons_only: bool,
     pub sidebar_on_right: bool,
     pub ui_sounds: crate::customise::UiSoundsLook,
+    /// The player bar the listener built in its editor; drawn in place of `player_bar` while on.
+    pub custom_player_bar: crate::editor::CustomPlayerBar,
+    /// Now playing as the listener built it in its editor; drawn in place of `now_playing` while on.
+    pub custom_now_playing: crate::editor::CustomNowPlaying,
 }
 
 impl Default for Looks {
@@ -821,6 +825,8 @@ impl Default for Looks {
             saved_looks: vec![],
             look_before: None,
             page_picture: String::new(),
+            custom_player_bar: Default::default(),
+            custom_now_playing: Default::default(),
             page_blur: 12,
             page_dim: 75,
             page_motion: Default::default(),

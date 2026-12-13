@@ -6,6 +6,8 @@
 //! Nothing waits on the network or on a program on the thread that draws.
 
 mod capture;
+mod custom;
+mod editor_page;
 mod drawing;
 pub mod host;
 mod icons;
@@ -74,6 +76,15 @@ fn open_window(
             .with_min_inner_size([860.0, 560.0])
             .with_icon(widgets::app_icon()),
         renderer,
+        #[cfg(windows)]
+        wgpu_options: {
+            use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+            let mut setup = WgpuSetupCreateNew::default();
+            // Vulkan kept a core busy with the window idle (AMD, 2026-12); DirectX 12 does not. WGPU_BACKEND still wins,
+            // and a machine without DirectX 12 falls back to OpenGL in `run`.
+            setup.instance_descriptor.backends = eframe::wgpu::Backends::from_env().unwrap_or(eframe::wgpu::Backends::DX12);
+            WgpuConfiguration { wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() }
+        },
         ..Default::default()
     };
     eframe::run_native(
@@ -132,6 +143,8 @@ pub enum Page {
     Account,
     /// The account's statistics: streaks, charts, tops, the split by service and the latest.
     Stats,
+    /// The editor for one's own player bar or Now playing.
+    Editor(editor_page::Editing),
 }
 
 /// What a frame's drawing asked for.
@@ -576,12 +589,13 @@ pub enum Sleep {
 /// The minutes the sleep timer offers, as the Kotlin players do.
 pub const SLEEP_PRESETS: [u64; 5] = [15, 30, 45, 60, 90];
 
-fn levels_for(settings: &Settings, repeat: RepeatMode, meter: bool) -> Levels {
+fn levels_for(settings: &Settings, repeat: RepeatMode, meter: bool, level_db: Option<f64>) -> Levels {
     let shaping = crate::audio::Shaping {
         equalizer: settings.equalizer.clone(),
         boost_percent: settings.boost_percent,
         volume: settings.volume,
         even_loudness: settings.even_loudness,
+        level_db,
     };
     Levels {
         volume: (shaping.mpv_volume() / 100.0) as f32,
@@ -596,6 +610,7 @@ fn levels_for(settings: &Settings, repeat: RepeatMode, meter: bool) -> Levels {
                 (true, false) => format!("{chain},{}", crate::audio::spectrum_meter()),
             }
         },
+        measure_levels: settings.even_loudness,
     }
 }
 
@@ -874,6 +889,8 @@ pub struct App {
     pub downloads: crate::downloads::Store,
     /// Songs kept as they play; its switch and size are the settings', set again before each song.
     pub song_cache: crate::songcache::SongCache,
+    /// The gain the song playing started with, from its measured level, for "Even out loudness".
+    song_level: Option<f64>,
     /// Downloads and saves under way, by song, with how far along each is.
     pub jobs: HashMap<String, (String, f32)>,
     pub presence: crate::discord::Presence,
@@ -1015,7 +1032,7 @@ impl App {
                 ctx.wake();
             }
         };
-        let levels = levels_for(&settings, settings.repeat, false);
+        let levels = levels_for(&settings, settings.repeat, false, None);
         let engine = Engine::new(mpv_path.clone(), levels, notify);
         engine.set_crossfade(settings.crossfade_seconds);
         engine.set_own_player(settings.own_player);
@@ -1143,6 +1160,7 @@ impl App {
             mini: false,
             startup_mode: crate::startup::Mode::Off,
             song_cache: crate::songcache::SongCache::new(places_for_downloads.file("song-cache")),
+            song_level: None,
             downloads: crate::downloads::Store::open(&places_for_downloads),
             jobs: HashMap::new(),
             presence: crate::discord::Presence::start(),
@@ -1685,7 +1703,7 @@ impl App {
     // ---- playback ---------------------------------------------------------------------------------
 
     fn levels(&self) -> Levels {
-        let mut levels = levels_for(&self.settings, self.queue.repeat, self.page == Page::NowPlaying && (self.settings.visualiser || self.visualiser_open));
+        let mut levels = levels_for(&self.settings, self.queue.repeat, self.page == Page::NowPlaying && (self.settings.visualiser || self.visualiser_open), self.song_level);
         levels.volume *= self.sleep_fade;
         levels
     }
@@ -2110,6 +2128,18 @@ impl App {
         self.resume_at = 0;
         self.play_request += 1;
         let request = self.play_request;
+        // "Even out loudness": the song's own gain when it has been measured, set before it starts.
+        let level = if self.settings.even_loudness { self.song_cache.levels_store().and_then(|store| crate::levels::level(&store, &crate::songcache::SongCache::stem(&track))) } else { None };
+        if self.song_level != level.map(crate::levels::gain_db) {
+            self.song_level = level.map(crate::levels::gain_db);
+            self.engine.set_levels(self.levels());
+        }
+        // Kept before it was ever measured: measured now, for its next play.
+        if self.settings.even_loudness && level.is_none() {
+            if let (Some(file), Some(mpv)) = (self.song_cache.file_for(&track), self.mpv.path.clone()) {
+                std::thread::spawn(move || crate::levels::measure(&mpv, &file));
+            }
+        }
         // A station's stream is played as it is: nothing for yt-dlp to look up, and no end to it.
         if track.provider.is_radio() {
             self.resolving = None;
@@ -2237,7 +2267,24 @@ impl App {
             return;
         }
         let backend = self.backend.clone();
-        std::thread::spawn(move || backend.prefetch_audio(&next.source_url));
+        // With "Load the next song ahead", the whole of it too, so the step to it starts from the disk.
+        let ahead = (self.settings.load_next_ahead && self.settings.song_cache).then(|| {
+            let mut cache = self.song_cache.clone();
+            cache.set(self.settings.song_cache, self.settings.song_cache_mb);
+            cache
+        });
+        let measure_with = self.settings.even_loudness.then(|| self.mpv.path.clone()).flatten();
+        std::thread::spawn(move || {
+            backend.prefetch_audio(&next.source_url);
+            if let (Some(cache), Ok(found)) = (ahead, backend.resolve_audio(&next.source_url)) {
+                if crate::songcache::load_ahead(&cache, &next, &found.url, found.user_agent.as_deref()) == Ok(true) {
+                    // Measured before it plays, so it starts at its own level.
+                    if let (Some(mpv), Some(file)) = (measure_with, cache.file_for(&next)) {
+                        crate::levels::measure(&mpv, &file);
+                    }
+                }
+            }
+        });
     }
 
     /// The playlists were changed here: saved, and, where a Noctorium playlist was among them, synced soon.

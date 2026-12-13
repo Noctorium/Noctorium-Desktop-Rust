@@ -320,6 +320,7 @@ pub fn central(app: &App, ctx: &egui::Context, inputs: &mut Inputs, actions: &mu
                         Page::Downloads => downloads_page(ui, app, actions),
                         Page::Shortcuts => shortcuts_page(ui, app, actions),
                         Page::NowPlaying => now_playing(ui, app, actions),
+                        Page::Editor(editing) => super::editor_page::page(ui, app, editing, actions),
                         Page::Connect => connect_page(ui, app, inputs, actions),
                         Page::Services => services_page(ui, app, inputs, actions),
                         Page::ServiceLikes(crate::domain::ProviderType::AppleMusic) => match &app.services.apple_library {
@@ -2526,6 +2527,9 @@ fn now_playing(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
         });
         return;
     };
+    if app.settings.looks.custom_now_playing.on {
+        return super::custom::now_playing(ui, app, &track, &app.settings.looks.custom_now_playing, actions, &mut Vec::new());
+    }
     let layout = app.settings.looks.now_playing;
     // The full-cover layouts are their own backdrop.
     if !matches!(layout, NowPlayingLayout::Immersive | NowPlayingLayout::Split) {
@@ -2882,7 +2886,7 @@ fn queue_table(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
 }
 
 /// Behind Now playing: a light in the colour of the cover, the cover itself dimmed, or nothing.
-fn now_playing_backdrop(ui: &egui::Ui, app: &App, track: &Track) {
+pub(super) fn now_playing_backdrop(ui: &egui::Ui, app: &App, track: &Track) {
     use crate::customise::PageMotion;
     use crate::looks::NowPlayingBackdrop;
     use super::drawing;
@@ -3077,7 +3081,7 @@ fn now_playing_controls(ui: &mut egui::Ui, app: &App, track: &Track, width: f32,
 
 /// Beside or under the cover: the lyrics when there are some, what plays next when not.
 /// Following the artist of a YouTube song, under their name, for the listener signed in to YouTube Music.
-fn follow_button(ui: &mut egui::Ui, app: &App, track: &Track, actions: &mut Vec<Action>) {
+pub(super) fn follow_button(ui: &mut egui::Ui, app: &App, track: &Track, actions: &mut Vec<Action>) {
     use crate::domain::ProviderType;
     if !app.settings.looks.follow_button || app.youtube.is_none() || !matches!(track.provider, ProviderType::YoutubeMusic | ProviderType::YoutubeVideo) {
         return;
@@ -3140,7 +3144,7 @@ fn now_playing_side(ui: &mut egui::Ui, app: &App, track: &Track, centred: bool, 
     }
 }
 
-fn up_next(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
+pub(super) fn up_next(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
     let palette = app.palette;
     let upcoming: Vec<Track> = app.queue.up_next().iter().chain(app.queue.suggestions.iter()).take(12).cloned().collect();
     if upcoming.is_empty() {
@@ -3154,7 +3158,7 @@ fn up_next(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
 
 /// Ten bars, one an octave, rising and falling with the sound -- or left and right as a level meter -- from
 /// what mpv measured, eased so it moves rather than flickers.
-fn visualiser(ui: &mut egui::Ui, app: &App, width: f32, height: f32, analysis: Option<&crate::audio::Analysis>) {
+pub(super) fn visualiser(ui: &mut egui::Ui, app: &App, width: f32, height: f32, analysis: Option<&crate::audio::Analysis>) {
     if app.settings.looks.visualiser == crate::looks::VisualiserStyle::LevelMeter {
         level_meter(ui, app, width, analysis);
         return;

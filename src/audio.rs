@@ -173,6 +173,8 @@ pub struct Shaping {
     pub volume: f32,
     /// Evens out how loud songs are against each other.
     pub even_loudness: bool,
+    /// The song's own gain from its measured level, in dB, when it has one: see [`crate::levels`].
+    pub level_db: Option<f64>,
 }
 
 impl Shaping {
@@ -191,9 +193,12 @@ impl Shaping {
         if let Some(eq) = equalizer_filter(&self.equalizer) {
             chain.push(eq);
         }
-        if self.even_loudness {
+        match (self.even_loudness, self.level_db) {
+            // Measured already: one gain for the whole song, from its first second.
+            (true, Some(db)) if db != 0.0 => chain.push(format!("@noctorium-loudness:lavfi=[volume={db:.2}dB]")),
+            (true, Some(_)) | (false, _) => {}
             // EBU R128 aiming at streaming's -14 LUFS, one pass, so it settles over the first seconds.
-            chain.push("@noctorium-loudness:lavfi=[loudnorm=I=-14:TP=-1.5:LRA=11]".into());
+            (true, None) => chain.push("@noctorium-loudness:lavfi=[loudnorm=I=-14:TP=-1.5:LRA=11]".into()),
         }
         if let Some(b) = self.boost_filter() {
             chain.push(b);
@@ -334,7 +339,7 @@ mod tests {
     use super::*;
 
     fn shaping() -> Shaping {
-        Shaping { equalizer: Equalizer::default(), boost_percent: 100, volume: 0.5, even_loudness: false }
+        Shaping { equalizer: Equalizer::default(), boost_percent: 100, volume: 0.5, even_loudness: false, level_db: None }
     }
 
     #[test]

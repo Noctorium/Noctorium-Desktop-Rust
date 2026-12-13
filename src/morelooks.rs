@@ -406,6 +406,7 @@ pub fn as_look(s: &Settings, name: &str) -> Value {
         "visualiser": if s.visualiser { json!(l.visualiser) } else { json!("OFF") },
         "icons": l.icons, "likeIcon": l.like_icon, "buttons": l.button_shape, "home": l.home_layout, "cover": l.cover, "backdrop": l.backdrop,
         "animations": l.animations,
+        "customBar": l.custom_player_bar, "customNowPlaying": l.custom_now_playing,
     });
     if !crate::theme::hidden(&s.theme) {
         look["theme"] = json!(s.theme);
@@ -475,6 +476,10 @@ fn put_on(s: &mut Settings, look: &Value) {
     take(look, "cover", &mut l.cover);
     take(look, "backdrop", &mut l.backdrop);
     take(look, "animations", &mut l.animations);
+    take(look, "customBar", &mut l.custom_player_bar);
+    l.custom_player_bar = l.custom_player_bar.clone().normalised();
+    take(look, "customNowPlaying", &mut l.custom_now_playing);
+    l.custom_now_playing = l.custom_now_playing.clone().normalised();
     if let Some(volume) = look.get("volume").filter(|v| v.is_object()) {
         let mut wanted = VolumeLook { opens: l.volume.opens, ..VolumeLook::default() };
         take(volume, "shape", &mut wanted.shape);

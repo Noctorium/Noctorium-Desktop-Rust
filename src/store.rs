@@ -141,6 +141,8 @@ pub struct Settings {
     pub own_player: bool,
     /// The most the kept songs take, in megabytes, before those played longest ago make room.
     pub song_cache_mb: u64,
+    /// The next song saved whole into the song cache while this one plays; off by default. As Base's `loadNextAhead`.
+    pub load_next_ahead: bool,
     /// How much of a radio is the listener's own songs, out of a hundred; 0, all new. As Base's `radioFamiliarPercent`.
     pub radio_mix: u32,
     /// Songs played here go into the YouTube Music account's history.
@@ -280,6 +282,7 @@ impl Default for Settings {
             song_cache: true,
             own_player: false,
             song_cache_mb: crate::songcache::DEFAULT_MB,
+            load_next_ahead: false,
             radio_mix: 0,
             youtube_history: true,
             spotify_playback: SpotifyPlayback::default(),

@@ -14,7 +14,8 @@
 //! Settings by its name in the code, `settingspage:Theme`. Each waits `NOCTORIUM_CAPTURE_WAIT` seconds (eight by default) for the
 //! services to answer and the covers to arrive.
 //!
-//! `mini` turns to the mini player and pictures it.
+//! `mini` turns to the mini player and pictures it. `editbar` and `editnowplaying` open the editors, and
+//! `barpreset:<n>` / `nppreset:<n>` put the editor's nth starting point on, switched on.
 //!
 //! `artist:sc|<name>|<profile>` and `artist:ytm|<name>` open an artist's page.
 //!
@@ -109,7 +110,7 @@ impl Capture {
             self.acted = true;
         }
         let radio_step = matches!(step.as_str(), "radio" | "music" | "ctrlf" | "playstation") || step.starts_with("country:") || step.starts_with("menu:");
-        if radio_step || step.starts_with("theme:") || step.starts_with("looks:") || step.starts_with("wear:") || step.starts_with("volume:") || step.starts_with("picture:") || step == "play" || step == "lyrics" || step == "diagnose" || step == "edit" {
+        if radio_step || step.starts_with("theme:") || step.starts_with("looks:") || step.starts_with("wear:") || step.starts_with("volume:") || step.starts_with("picture:") || step.starts_with("barpreset:") || step.starts_with("nppreset:") || step == "play" || step == "lyrics" || step == "diagnose" || step == "edit" {
             // Nothing to picture; the theme is for the pages after it.
             if self.started.elapsed() > Duration::from_millis(300) {
                 self.next += 1;
@@ -135,6 +136,7 @@ fn app_page_differs(app: &App, step: &str) -> bool {
         s if s.starts_with("settings:") => app.page != Page::Settings,
         s if s.starts_with("settingspage:") => !matches!(app.page, Page::SettingsAt(_)),
         "nowplaying" => app.page != Page::NowPlaying,
+        "editbar" | "editnowplaying" => !matches!(app.page, Page::Editor(_)),
         "shortcuts" => app.page != Page::Shortcuts,
         "services" => app.page != Page::Services,
         "connect" => app.page != Page::Connect,
@@ -281,6 +283,23 @@ fn open(step: &str, app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
         actions.push(Action::SetPagePicture(path.to_string()));
         return;
     }
+    // `barpreset:2` puts the editor's third bar on, `nppreset:0` the first Now playing.
+    if let Some(n) = step.strip_prefix("barpreset:").and_then(|n| n.parse::<usize>().ok()) {
+        let mut looks = app.settings.looks.clone();
+        if let Some(p) = crate::editor::CustomPlayerBar::presets().into_iter().nth(n) {
+            looks.custom_player_bar = crate::editor::CustomPlayerBar { on: true, ..p.value };
+        }
+        actions.push(Action::SetLooks(Box::new(looks)));
+        return;
+    }
+    if let Some(n) = step.strip_prefix("nppreset:").and_then(|n| n.parse::<usize>().ok()) {
+        let mut looks = app.settings.looks.clone();
+        if let Some(p) = crate::editor::CustomNowPlaying::presets().into_iter().nth(n) {
+            looks.custom_now_playing = crate::editor::CustomNowPlaying { on: true, ..p.value };
+        }
+        actions.push(Action::SetLooks(Box::new(looks)));
+        return;
+    }
     if let Some(pairs) = step.strip_prefix("looks:") {
         let mut looks = serde_json::to_value(&app.settings.looks).unwrap_or_default();
         for pair in pairs.split(';') {
@@ -314,6 +333,8 @@ fn open(step: &str, app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
         "queue" => Page::Queue,
         "settings" => Page::Settings,
         "nowplaying" => Page::NowPlaying,
+        "editbar" => Page::Editor(super::editor_page::Editing::PlayerBar),
+        "editnowplaying" => Page::Editor(super::editor_page::Editing::NowPlaying),
         "shortcuts" => Page::Shortcuts,
         "services" => Page::Services,
         "connect" => Page::Connect,

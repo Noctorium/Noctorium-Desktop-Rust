@@ -325,12 +325,14 @@ fn tile_text(app: &App, page: SettingsPage) -> TileText {
             plain(format!("{theme} · accent: {}", looks.accent.label().to_lowercase()))
         }
         SettingsPage::Text => plain(format!("{} typeface · {} size", looks.font.label(), looks.text_size.label().to_lowercase())),
+        SettingsPage::PlayerBar if looks.custom_player_bar.on => plain(format!("Your own bar, {}", looks.player_bar_position.label().to_lowercase())),
         SettingsPage::PlayerBar => plain(format!(
             "{}, {} · {} seek bar",
             looks.player_bar.label(),
             looks.player_bar_position.label().to_lowercase(),
             looks.progress.label()
         )),
+        SettingsPage::NowPlaying if looks.custom_now_playing.on => plain("Your own Now playing · lyrics".into()),
         SettingsPage::NowPlaying => plain(format!("{} · {} backdrop · lyrics", looks.now_playing.label(), looks.backdrop.label().to_lowercase())),
         SettingsPage::Browsing => plain("Cards, badges, what Home shows and the sidebar".into()),
         SettingsPage::Sound => {
@@ -534,6 +536,8 @@ const INDEX: &[Entry] = &[
     e(P::Text, "Button sounds", Some("Button sounds"), "Soft, retro or typewriter sounds for the buttons, with their volume and one at start-up.", "ui sounds click sounds sound effects beeps startup sound"),
     e(P::Theme, "Moving scenery", Some("Moving background"), "Aurora, drift, rain, snow or stars behind the pages, moving with the beat if you like.", "moving background animated background live wallpaper particles aurora snow rain stars beat"),
     e(P::Theme, "Seasonal themes", Some("Moving background"), "Snow in winter, orange and purple at Halloween; your own theme comes back after.", "holiday christmas halloween winter summer festive seasons"),
+    e(P::PlayerBar, "Customize player bar", Some("Your own bar"), "Build the bar yourself: parts, places, sizes, colours, background, corners, floating, with undo.", "editor custom customise customize own bar build drag parts zones floating pill spacer divider"),
+    e(P::NowPlaying, "Customize Now playing", Some("Your own Now playing"), "Build Now playing yourself: blocks top to bottom, sizes, colours and the background.", "editor custom customise customize own now playing build blocks drag cover lyrics up next"),
     e(P::PlayerBar, "Player bar layout", Some("Player bar"), "Inline, Stacked, Centred, Slim, Spotlight, Floating, the Island, Display, Taskbar, Toolbar and more.", "player style bar style controls layout toolbar island floating taskbar compact"),
     e(P::PlayerBar, "Player bar position", Some("Player bar"), "Along the foot of the window, or the top.", "top bottom move the player bar"),
     e(P::PlayerBar, "Buttons on the player bar", Some("Player bar"), "Which of shuffle, repeat, like, lyrics, the queue, the sleep timer, volume and more it carries.", "hide buttons show buttons player buttons stop shuffle repeat like"),
@@ -567,6 +571,7 @@ const INDEX: &[Entry] = &[
     e(P::Engine, "Engine", Some("Engine"), "What finds songs: the original engine, yt-dlp. The Noctorium engine is not in this version yet.", "engine yt-dlp noctorium engine default engine extractor faster"),
     e(P::Engine, "Player", Some("Player"), "What plays the music: mpv, the default, or Noctorium's own player, which is new.", "player mpv noctorium player own player audio playback"),
     e(P::Engine, "Keep songs as they play", Some("Song cache"), "Each song kept once mpv has all of it, to play again at once and offline.", "cache offline keep songs storage space empty cache clear cache song cache"),
+    e(P::Engine, "Load the next song ahead", Some("Song cache"), "The next song saved whole while this one plays, so skipping is instant.", "preload next song instant skip ahead"),
     e(P::Lyrics, "Warn when lyrics are a close match", Some("Close matches"), "The note above lyrics found for a song under another name, that they may not be its own.", "close match wrong lyrics lyrics warning approximate fuzzy reupload uploaded"),
     e(P::Lyrics, "Open lyrics on", Some("Open lyrics on"), "Which source the lyrics open on. Every source is still asked.", "lyrics provider lyrics source lrclib genius musixmatch better lyrics karalyr synclrc happi synced lyrics"),
     e(P::YouTube, "YouTube Music account", Some("Sign-in"), "Your YouTube Music, signed in from a browser you already use.", "youtube ytm google sign in login cookies browser firefox chrome edge"),
@@ -1365,6 +1370,14 @@ fn text_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
 
 fn player_bar(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     let palette = app.palette;
+    group(ui, app, "Your own bar", Some("Build the bar yourself: which parts, where, how big and in what colour, with a preview of the real thing."), |ui| {
+        with_looks(app, actions, |looks| {
+            switch(ui, &palette, &mut looks.custom_player_bar.on, "Use my own player bar", "Drawn in place of the layout chosen below.")
+        });
+        if super::widgets::secondary(ui, &palette, "Customize player bar").clicked() {
+            actions.push(Action::Open(Page::Editor(super::editor_page::Editing::PlayerBar)));
+        }
+    });
     group(ui, app, "Player bar", Some("The bar with the controls on it: its layout, where it sits and its buttons."), |ui| {
         with_looks(app, actions, |looks| {
             let mut changed = choices(ui, &palette, "Layout", &mut looks.player_bar);
@@ -1424,6 +1437,14 @@ fn player_bar(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
 
 fn now_playing(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     let palette = app.palette;
+    group(ui, app, "Your own Now playing", Some("Build Now playing yourself: its blocks top to bottom, their sizes, colours and the background."), |ui| {
+        with_looks(app, actions, |looks| {
+            switch(ui, &palette, &mut looks.custom_now_playing.on, "Use my own Now playing", "Drawn in place of the layout chosen below.")
+        });
+        if super::widgets::secondary(ui, &palette, "Customize Now playing").clicked() {
+            actions.push(Action::Open(Page::Editor(super::editor_page::Editing::NowPlaying)));
+        }
+    });
     group(ui, app, "Now playing", Some("The screen the player bar opens: its layout, the cover, the backdrop and the panel."), |ui| {
         with_looks(app, actions, |looks| {
             let mut changed = choices(ui, &palette, "Layout", &mut looks.now_playing);
@@ -1706,6 +1727,9 @@ fn engine_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     group(ui, app, "Song cache", Some("Each song kept once mpv has all of it, so playing it again starts at once and works with no internet. Never radio."), |ui| {
         with_settings(app, actions, |s| {
             let mut changed = switch(ui, &palette, &mut s.song_cache, "Keep songs as they play", "On by default. The songs played longest ago make room first.");
+            if s.song_cache {
+                changed |= switch(ui, &palette, &mut s.load_next_ahead, "Load the next song ahead", "While a song plays, the next one in the queue is saved whole, so skipping to it starts at once.");
+            }
             changed |= labelled(ui, &palette, "At most", |ui| {
                 let mut changed = false;
                 for mb in crate::songcache::SIZES_MB {

@@ -15,6 +15,9 @@ use eframe::egui::{
 };
 
 pub fn player_bar(app: &App, ctx: &egui::Context, inputs: &mut Inputs, actions: &mut Vec<Action>) {
+    if app.settings.looks.custom_player_bar.on {
+        return super::custom::player_bar(app, ctx, inputs, actions);
+    }
     let palette = app.palette;
     let looks = &app.settings.looks;
     let style = looks.player_bar;
@@ -219,7 +222,7 @@ fn centred(ui: &mut egui::Ui, app: &App, full: Rect, cover: f32, title: f32, bar
 }
 
 /// Glass: a pale rim along the top and a sheen fading down it, over a see-through panel.
-fn glass_sheen(painter: &egui::Painter, rect: Rect, radius: u8) {
+pub(super) fn glass_sheen(painter: &egui::Painter, rect: Rect, radius: u8) {
     let top_half = Rect::from_min_max(rect.min, pos2(rect.right(), rect.center().y));
     theme::gradient(painter, top_half, egui::Color32::from_white_alpha(22), egui::Color32::from_white_alpha(0), false);
     painter.rect_stroke(rect.shrink(0.5), radius, Stroke::new(1.0_f32, egui::Color32::from_white_alpha(40)), egui::StrokeKind::Inside);
@@ -254,7 +257,7 @@ fn track_block(ui: &mut egui::Ui, app: &App, rect: Rect, cover: f32, title: f32,
 }
 
 /// The big round play button: a spinner while the song is being found.
-fn play_button(ui: &mut egui::Ui, app: &App, size: f32, actions: &mut Vec<Action>) {
+pub(super) fn play_button(ui: &mut egui::Ui, app: &App, size: f32, actions: &mut Vec<Action>) {
     let palette = app.palette;
     let state = app.engine.state();
     let (rect, play) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
@@ -347,7 +350,7 @@ fn tools_width(app: &App, compact: bool) -> f32 {
 }
 
 /// The speed, as a button that steps through the usual ones: 1×, 1.25×, 1.5×, 2×, 0.75×.
-fn speed_button(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
+pub(super) fn speed_button(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
     let speeds = [0.75_f32, 1.0, 1.25, 1.5, 2.0];
     let now = app.settings.speed;
     let label = format!("{now:.2}×").replace(".00×", "×").replace("0×", "×");
@@ -359,7 +362,7 @@ fn speed_button(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
     }
 }
 
-fn repeat_icon(app: &App) -> (Icon, &'static str) {
+pub(super) fn repeat_icon(app: &App) -> (Icon, &'static str) {
     match app.queue.repeat {
         RepeatMode::Off => (Icon::Repeat, "Repeat: off (Ctrl+R)"),
         RepeatMode::All => (Icon::Repeat, "Repeat: the queue (Ctrl+R)"),
@@ -691,16 +694,22 @@ fn toolbar(ui: &mut egui::Ui, app: &App, full: Rect, bar: &Bar, more: bool, inpu
     }
 }
 
-pub(super) fn seek_bar(
+pub(super) fn seek_bar(ui: &mut egui::Ui, app: &App, bar: Rect, position: i64, duration: i64, inputs: &mut Inputs, actions: &mut Vec<Action>) {
+    seek_bar_in(ui, app, app.palette, bar, position, duration, inputs, actions)
+}
+
+/// The seek bar in `palette`'s colours: a part of one's own bar or Now playing in a colour of its own.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn seek_bar_in(
     ui: &mut egui::Ui,
     app: &App,
+    palette: theme::Palette,
     bar: Rect,
     position: i64,
     duration: i64,
     inputs: &mut Inputs,
     actions: &mut Vec<Action>,
 ) {
-    let palette = app.palette;
     // A station has no end, so nothing to seek through.
     let live = app.loaded.as_ref().or(app.resolving.as_ref()).or(app.queue.current()).is_some_and(|t| t.provider.is_radio());
     let duration = if live { 0 } else { duration };
@@ -728,7 +737,7 @@ pub(super) fn seek_bar(
     let fraction = if duration > 0 { (shown as f32 / duration as f32).clamp(0.0, 1.0) } else { 0.0 };
     let hot = response.hovered() || inputs.scrubbing.is_some();
     let moving = app.engine.state().status == Status::Playing && app.settings.looks.animations;
-    paint_progress(ui, app, track, fraction, duration, hot && duration > 0, moving);
+    paint_progress(ui, app, palette, track, fraction, duration, hot && duration > 0, moving);
     let painter = ui.painter();
     painter.text(pos2(bar.left() - 10.0, bar.center().y), Align2::RIGHT_CENTER, format_duration(shown), theme::regular(12.0), palette.subtext);
     painter.text(
@@ -750,8 +759,8 @@ pub(super) fn seek_bar(
 }
 
 /// How far through the song, drawn in the style chosen in Settings › Personalisation.
-fn paint_progress(ui: &egui::Ui, app: &App, track: Rect, fraction: f32, duration: i64, hot: bool, moving: bool) {
-    let palette = app.palette;
+#[allow(clippy::too_many_arguments)]
+fn paint_progress(ui: &egui::Ui, app: &App, palette: theme::Palette, track: Rect, fraction: f32, duration: i64, hot: bool, moving: bool) {
     let painter = ui.painter();
     let played_x = track.left() + track.width() * fraction;
     let cy = track.center().y;
@@ -1122,7 +1131,7 @@ fn lyrics_sources(ui: &mut egui::Ui, app: &App, lyrics: &Lyrics, actions: &mut V
 }
 
 /// The moon in the player bar: the sleep timer, with what is left of it beside it while it runs.
-fn sleep_button(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
+pub(super) fn sleep_button(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
     let palette = app.palette;
     let label = app.sleep_label();
     let hint = match &label {

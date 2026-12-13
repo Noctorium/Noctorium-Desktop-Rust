@@ -94,7 +94,7 @@ fn mpv_plays_pauses_seeks_and_reports_the_end() {
     let resolved = backend.resolve_audio(&song.source_url).unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
     // Muted: the position still moves, and nobody near the computer is startled.
-    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new() };
+    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new(), measure_levels: false };
     let engine = Engine::new(Some(mpv), levels, move |event| {
         let _ = sender.send(event);
     });
@@ -179,7 +179,7 @@ fn the_installer_fetches_yt_dlp_and_youtube_music_plays_through_it() {
     let resolved = backend.resolve_audio(&song.source_url).unwrap();
     println!("resolved in {:?}", started.elapsed());
     let mpv = tools::find(Tool::Mpv, &places).expect("mpv must be installed for this test");
-    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new() };
+    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new(), measure_levels: false };
     let engine = Engine::new(Some(mpv), levels, |_| {});
     engine.play(resolved.url, resolved.user_agent, 0, false);
     let started = Instant::now();
@@ -229,6 +229,7 @@ fn mpv_plays_through_the_equaliser_booster_and_loudness_filters() {
         boost_percent: 300,
         volume: 0.05,
         even_loudness: true,
+        level_db: None,
     };
     println!("af: {}", shaping.filters());
     let mut levels = Levels {
@@ -237,6 +238,7 @@ fn mpv_plays_through_the_equaliser_booster_and_loudness_filters() {
         speed: 1.0,
         looping: false,
         filters: shaping.filters(),
+        measure_levels: false,
     };
     let engine = Engine::new(Some(mpv), levels.clone(), |event| println!("{event:?}"));
     engine.play(resolved.url, resolved.user_agent, 0, false);
@@ -368,7 +370,7 @@ fn bandcamp_searches_and_streams() {
     let stream = noctorium::bandcamp::stream(&found[0].source_url).unwrap();
     println!("stream in {:?}: {}…", started.elapsed(), &stream[..50.min(stream.len())]);
     let mpv = tools::find(Tool::Mpv, &Places::system()).expect("mpv");
-    let engine = Engine::new(Some(mpv), Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new() }, |_| {});
+    let engine = Engine::new(Some(mpv), Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new(), measure_levels: false }, |_| {});
     engine.play(stream, None, 0, false);
     let started = Instant::now();
     while !(engine.state().status == Status::Playing && engine.state().position_ms > 500) {
@@ -418,7 +420,7 @@ fn the_visualiser_measures_the_sound() {
     let song = backend.search(ProviderType::Soundcloud, "daft punk around the world", 1).unwrap().remove(0);
     let resolved = backend.resolve_audio(&song.source_url).unwrap();
     let mpv = tools::find(Tool::Mpv, &Places::system()).expect("mpv");
-    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: noctorium::audio::spectrum_meter() };
+    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: noctorium::audio::spectrum_meter(), measure_levels: false };
     let engine = Engine::new(Some(mpv), levels, |_| {});
     engine.play(resolved.url, None, 0, false);
     let started = Instant::now();
@@ -584,7 +586,7 @@ fn a_song_whose_network_goes_plays_what_it_has_and_says_where_it_stopped() {
             }
         });
         let (sender, receiver) = std::sync::mpsc::channel();
-        let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new() };
+        let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new(), measure_levels: false };
         let engine = Engine::new(Some(mpv.clone()), levels, move |event| {
             let _ = sender.send(event);
         });
@@ -614,7 +616,7 @@ fn a_song_played_whole_is_kept() {
         .unwrap();
     assert!(tone.is_file(), "mpv made the tone: {}", String::from_utf8_lossy(&made.stdout));
     let (part, whole) = (folder.join("song.part.mka"), folder.join("song.mka"));
-    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new() };
+    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: false, filters: String::new(), measure_levels: false };
     let engine = Engine::new(Some(mpv), levels, |_| {});
     engine.play_keeping(tone.to_string_lossy().into_owned(), None, 0, false, Some((part.clone(), whole.clone())));
     let started = Instant::now();
@@ -655,7 +657,7 @@ fn repeat_one_goes_round_and_a_song_ends() {
     assert!(tone.is_file());
     let (part, whole) = (folder.join("song.part.mka"), folder.join("song.mka"));
     let (sender, receiver) = std::sync::mpsc::channel();
-    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: true, filters: String::new() };
+    let levels = Levels { volume: 0.05, muted: true, speed: 1.0, looping: true, filters: String::new(), measure_levels: false };
     let engine = Engine::new(Some(mpv), levels.clone(), move |event| {
         let _ = sender.send(event);
     });
@@ -691,4 +693,26 @@ fn repeat_one_goes_round_and_a_song_ends() {
     }
     assert_eq!(engine.state().status, Status::Idle);
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The next song saved ahead from its address, then measured: the gain "Even out loudness" plays it at.
+#[test]
+#[ignore]
+fn a_song_loaded_ahead_is_measured() {
+    let backend = backend();
+    let mpv = tools::find(Tool::Mpv, &Places::system()).expect("mpv must be installed for the live tests");
+    let song = backend.search(ProviderType::YoutubeMusic, "daft punk around the world", 1).unwrap().remove(0);
+    let resolved = backend.resolve_audio(&song.source_url).unwrap();
+    let folder = std::env::temp_dir().join(format!("noctorium-ahead-{}", std::process::id())).join("song-cache");
+    let cache = noctorium::songcache::SongCache::new(Some(folder.clone()));
+    let started = std::time::Instant::now();
+    assert_eq!(noctorium::songcache::load_ahead(&cache, &song, &resolved.url, resolved.user_agent.as_deref()), Ok(true));
+    let file = cache.file_for(&song).expect("kept");
+    println!("loaded ahead in {:?}: {} bytes", started.elapsed(), std::fs::metadata(&file).unwrap().len());
+    let started = std::time::Instant::now();
+    noctorium::levels::measure(&mpv, &file);
+    let level = noctorium::levels::level(&cache.levels_store().unwrap(), &noctorium::songcache::SongCache::stem(&song)).expect("measured");
+    println!("measured in {:?}: {level:?}, plays {:+.1} dB", started.elapsed(), noctorium::levels::gain_db(level));
+    assert!((-30.0..0.0).contains(&level.lufs));
+    let _ = std::fs::remove_dir_all(folder.parent().unwrap());
 }
