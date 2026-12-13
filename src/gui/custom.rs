@@ -147,6 +147,7 @@ fn part_width(ui: &egui::Ui, app: &App, item: &BarItem, height: f32) -> Option<f
     Some(match item.element {
         BarElement::Cover => (height * 0.7 * s).min(height - 8.0),
         BarElement::Title => return None,
+        BarElement::Play if item.play == PlayStyle::Apart => (32.0 * s).min(height - 4.0) * 2.0,
         BarElement::Play => (height * 0.62 * s).min(height - 6.0),
         BarElement::Time => {
             let (at, length) = position(app);
@@ -172,6 +173,7 @@ fn part_width(ui: &egui::Ui, app: &App, item: &BarItem, height: f32) -> Option<f
         BarElement::Clock => 52.0 * s,
         BarElement::Back10 | BarElement::Forward10 => 40.0 * s,
         BarElement::Divider => 13.0,
+        BarElement::Home => 104.0,
         _ => 34.0 * s,
     })
 }
@@ -196,6 +198,11 @@ pub fn bar(
     drawn: &mut Drawn,
 ) {
     let palette = app.palette;
+    // Narrower than the window, as the Island is: in its middle.
+    let card = match layout.width {
+        Some(w) if (w as f32) < card.width() => Rect::from_center_size(card.center(), vec2(w as f32, card.height())),
+        _ => card,
+    };
     let radius = layout.corner.clamp(0, 32) as u8;
     let corners = CornerRadius::same(radius);
     let painter = ui.painter().clone();
@@ -251,6 +258,12 @@ pub fn bar(
         BarBackground::Clear => {}
         BarBackground::Custom => {
             painter.rect_filled(card, corners, argb(layout.background_argb));
+        }
+        BarBackground::CoverFade => {
+            // The panel, with the cover's colour strong at the left and fading out across it, as Spotlight has it.
+            painter.rect_filled(card, corners, palette.panel);
+            let colour = app.artwork_colour().unwrap_or(palette.accent);
+            theme::gradient(&painter.with_clip_rect(card.shrink(radius as f32 * 0.3)), card, colour.gamma_multiply(0.4), colour.gamma_multiply(0.06), true);
         }
     }
     let (at, length) = position(app);
@@ -325,8 +338,13 @@ pub fn bar(
     parts(ui, app, card, layout, inputs, actions, drawn);
 }
 
+/// One place's parts, row by row: each part with its row and the width it wants (None: what is left).
+type Rows = Vec<(usize, Vec<(usize, BarItem, Option<f32>)>)>;
+
 /// Each zone's parts: the left from the left edge, the right from the right edge, the middle in the middle; a title or
 /// a space that fills takes what its zone has left, and a cover too big for what is left grows smaller, never squashed.
+/// A place with parts on more than one row stacks its rows, each a share of the bar's height; parts on a panel get one
+/// behind them, shared with their neighbours on one.
 fn parts(
     ui: &mut egui::Ui,
     app: &App,
@@ -339,11 +357,20 @@ fn parts(
     let height = card.height();
     let inner = card.shrink2(vec2(layout.padding.map_or(16.0, |p| p as f32), 0.0));
     let gap = 6.0 + layout.spacing as f32;
-    let measure = |zone: BarZone| -> Vec<(usize, BarItem, Option<f32>)> {
+    let row_height = |zone: BarZone| height / layout.lines(zone).len().max(1) as f32;
+    let measure = |zone: BarZone| -> Rows {
+        let tall = row_height(zone);
         layout
-            .placed(zone)
+            .lines(zone)
             .into_iter()
-            .map(|(i, item)| (i, item.clone(), part_width(ui, app, item, height)))
+            .map(|line| {
+                let parts = layout
+                    .placed_on(zone, line)
+                    .into_iter()
+                    .map(|(i, item)| (i, item.clone(), part_width(ui, app, item, tall)))
+                    .collect();
+                (line, parts)
+            })
             .collect()
     };
     let (start, centre, end) = (
@@ -351,12 +378,17 @@ fn parts(
         measure(BarZone::Centre),
         measure(BarZone::End),
     );
-    let fixed = |zone: &[(usize, BarItem, Option<f32>)]| {
-        zone.iter().map(|p| p.2.unwrap_or(0.0)).sum::<f32>()
-            + gap * zone.len().saturating_sub(1) as f32
+    let fixed_row = |row: &[(usize, BarItem, Option<f32>)]| {
+        row.iter().map(|p| p.2.unwrap_or(0.0)).sum::<f32>() + gap * row.len().saturating_sub(1) as f32
     };
-    let flexible =
-        |zone: &[(usize, BarItem, Option<f32>)]| zone.iter().filter(|p| p.2.is_none()).count();
+    // A place is as wide as its widest row, and fills if any row of it does.
+    let fixed = |zone: &Rows| zone.iter().map(|(_, r)| fixed_row(r)).fold(0.0, f32::max);
+    let flexible = |zone: &Rows| {
+        zone.iter()
+            .map(|(_, r)| r.iter().filter(|p| p.2.is_none()).count())
+            .max()
+            .unwrap_or(0)
+    };
     let centre_width = if centre.is_empty() {
         0.0
     } else {
@@ -380,9 +412,9 @@ fn parts(
         (true, false) => (inner.right() - end_width - gap, inner.right() - end_width),
         (false, _) => (centre_rect.left() - gap, centre_rect.right() + gap),
     };
-    let lay = |zone: &[(usize, BarItem, Option<f32>)], room: f32| -> Vec<(usize, BarItem, f32)> {
-        let spare = room - fixed(zone);
-        let flex = flexible(zone);
+    let lay = |row: &[(usize, BarItem, Option<f32>)], room: f32| -> Vec<(usize, BarItem, f32)> {
+        let spare = room - fixed_row(row);
+        let flex = row.iter().filter(|p| p.2.is_none()).count();
         let share = if flex > 0 {
             (spare / flex as f32).max(0.0)
         } else {
@@ -390,7 +422,7 @@ fn parts(
         };
         // Short of room with nothing to give it up: the cover gives up what is wanted, down to a sliver.
         let short = (-spare).max(0.0);
-        zone.iter()
+        row.iter()
             .map(|(i, item, w)| {
                 let w = match (w, item.element) {
                     (None, _) => share,
@@ -401,26 +433,60 @@ fn parts(
             })
             .collect()
     };
-    let start = lay(&start, (left_limit - inner.left()).max(0.0));
-    let end = lay(&end, (inner.right() - right_limit).max(0.0));
-    let centre = lay(&centre, centre_width);
-    let mut place = |parts: &[(usize, BarItem, f32)], mut x: f32| {
-        for (index, item, w) in parts {
-            let rect = Rect::from_min_size(pos2(x, card.top()), vec2(*w, height));
-            part(ui, app, rect, item, layout, inputs, actions);
-            drawn.push((*index, rect));
-            x += w + gap;
+    let ink = app.palette.text;
+    let mut place = |zone: BarZone, rows: &Rows, room: f32, from: &dyn Fn(f32) -> f32| {
+        let tall = row_height(zone);
+        let mut laid: Vec<(usize, BarItem, Rect)> = Vec::new();
+        for (k, (_, row)) in rows.iter().enumerate() {
+            let row = lay(row, room);
+            let used = row.iter().map(|p| p.2).sum::<f32>() + gap * row.len().saturating_sub(1) as f32;
+            let mut x = from(used);
+            let y = card.top() + tall * k as f32;
+            for (index, item, w) in row {
+                laid.push((index, item, Rect::from_min_size(pos2(x, y), vec2(w, tall))));
+                x += w + gap;
+            }
+        }
+        // The panels first, under the parts: the whole place when every part of it is on one, else each run.
+        let panel = |rect: Rect| {
+            let rect = rect.expand2(vec2(4.0, 0.0)).shrink2(vec2(0.0, 4.0));
+            ui.painter().rect_filled(rect, CornerRadius::same(10), ink.gamma_multiply(0.08));
+            ui.painter().rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0_f32, ink.gamma_multiply(0.14)), egui::StrokeKind::Inside);
+        };
+        if !laid.is_empty() && laid.iter().all(|p| p.1.panel) {
+            panel(laid.iter().fold(laid[0].2, |a, p| a.union(p.2)));
+        } else {
+            let mut run: Option<Rect> = None;
+            for (n, (_, item, rect)) in laid.iter().enumerate() {
+                let joined = n > 0 && laid[n - 1].1.panel && laid[n - 1].1.line == item.line;
+                match (item.panel, joined, run) {
+                    (true, true, Some(r)) => run = Some(r.union(*rect)),
+                    (true, _, r) => {
+                        if let Some(r) = r {
+                            panel(r);
+                        }
+                        run = Some(*rect);
+                    }
+                    (false, _, Some(r)) => {
+                        panel(r);
+                        run = None;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(r) = run {
+                panel(r);
+            }
+        }
+        for (index, item, rect) in laid {
+            part(ui, app, rect, &item, layout, inputs, actions);
+            drawn.push((index, rect));
         }
     };
-    place(&start, inner.left());
-    let centre_used: f32 =
-        centre.iter().map(|p| p.2).sum::<f32>() + gap * centre.len().saturating_sub(1) as f32;
-    place(&centre, inner.center().x - centre_used / 2.0);
-    let end_used: f32 =
-        end.iter().map(|p| p.2).sum::<f32>() + gap * end.len().saturating_sub(1) as f32;
-    place(&end, inner.right() - end_used);
+    place(BarZone::Start, &start, (left_limit - inner.left()).max(0.0), &|_| inner.left());
+    place(BarZone::Centre, &centre, centre_width, &|used| inner.center().x - used / 2.0);
+    place(BarZone::End, &end, (inner.right() - right_limit).max(0.0), &|used| inner.right() - used);
 }
-
 /// One part in `rect`, the bar's whole height.
 fn part(
     ui: &mut egui::Ui,
@@ -611,7 +677,29 @@ fn part(
                 actions.push(Action::CycleRepeat);
             }
         }
+        BarElement::Play if item.play == PlayStyle::Apart => {
+            // Two buttons, as the Toolbar has them: play lit while playing, pause lit while paused.
+            let status = app.engine.state().status;
+            if icons::icon_button(row, &palette, Icon::Play, button, status == Status::Playing, "Play (Space)").clicked() && status != Status::Playing {
+                actions.push(Action::TogglePlay);
+            }
+            if icons::icon_button(row, &palette, Icon::Pause, button, status == Status::Paused, "Pause (Space)").clicked() && status == Status::Playing {
+                actions.push(Action::TogglePlay);
+            }
+        }
         BarElement::Play => play(row, app, rect.width(), item.play, colour, actions),
+        BarElement::Home => {
+            // The Taskbar's start button: opens Now playing.
+            let start = Rect::from_center_size(rect.center(), vec2(rect.width(), (rect.height() - 10.0).clamp(24.0, 40.0)));
+            let response = row.interact(start, row.id().with("start"), Sense::click());
+            let fill = if response.hovered() { theme::mix(app.palette.accent, Color32::WHITE, 0.15) } else { app.palette.accent };
+            row.painter().rect_filled(start, theme::corner(8), fill);
+            row.painter().text(start.center() + vec2(10.0, 0.0), Align2::CENTER_CENTER, "start", theme::bold(15.0), app.palette.on_accent);
+            player::start_mark(row, start);
+            if response.on_hover_text("Now playing").clicked() {
+                actions.push(Action::Open(Page::NowPlaying));
+            }
+        }
         BarElement::Time => {
             let (at, length) = position(app);
             row.painter().text(
@@ -914,6 +1002,18 @@ pub fn now_playing(
             );
         }
         NowPlayingBackground::Plain => {}
+        NowPlayingBackground::Cover => {
+            // The cover filling the screen, darkened towards the foot where the writing sits.
+            if let Some(url) = &track.artwork_url {
+                let wide = area.expand2(vec2(28.0, 20.0));
+                let side = wide.width().max(wide.height());
+                let painter = ui.painter_at(wide);
+                egui::Image::new(url.to_string())
+                    .show_loading_spinner(false)
+                    .paint_at(ui, Rect::from_center_size(wide.center(), Vec2::splat(side)));
+                theme::gradient(&painter, wide, Color32::from_black_alpha(40), Color32::from_black_alpha(215), false);
+            }
+        }
         NowPlayingBackground::Custom => {
             let wide = area.expand2(vec2(28.0, 20.0));
             ui.painter_at(wide)
@@ -929,91 +1029,47 @@ pub fn now_playing(
     // A space that fills takes what the others left last time they were drawn.
     let fixed_id = ui.id().with("custom-now-playing-fixed");
     let last_fixed: f32 = ui.data(|d| d.get_temp(fixed_id)).unwrap_or(room);
+    let middle_only = layout.all_in_middle();
     let fillers = layout
         .placed()
         .iter()
         .filter(|(_, b)| b.block == NowPlayingBlock::Spacer && spacer_height(b.size).is_none())
         .count();
-    let fill = if fillers > 0 {
+    // shortcut: a space that fills only fills when everything is in the Middle; in places it is its smallest.
+    let fill = if fillers > 0 && middle_only {
         ((room - last_fixed) / fillers as f32).max(0.0)
     } else {
         0.0
     };
     // Up and down, when nothing fills: the room the blocks left last time, above them or split either side.
-    let lowered = match (fillers, layout.vertical) {
-        (0, Some(VerticalPlace::Middle)) => ((room - last_fixed) / 2.0).max(0.0),
-        (0, Some(VerticalPlace::Bottom)) => (room - last_fixed).max(0.0),
+    let lowered = match (fill > 0.0, layout.vertical) {
+        (false, Some(VerticalPlace::Middle)) => ((room - last_fixed) / 2.0).max(0.0),
+        (false, Some(VerticalPlace::Bottom)) => (room - last_fixed).max(0.0),
         _ => 0.0,
     };
-    let mut y = top + lowered;
-    let mut fixed = 0.0;
-    for row in layout.rows() {
-        let gap = row[0].1.gap_above as f32;
-        y += gap;
-        fixed += gap;
-        // A row of blocks side by side: a cover keeps a side of its own, the rest share what is left.
-        let covers = row.iter().filter(|(_, b)| b.block == NowPlayingBlock::Cover).count();
-        let cover_side = |b: &BlockItem| (120.0 * b.size.scale()).round();
-        let gaps = 16.0 * row.len().saturating_sub(1) as f32;
-        let covers_width: f32 = row.iter().filter(|(_, b)| b.block == NowPlayingBlock::Cover).map(|(_, b)| cover_side(b)).sum();
-        let share = if row.len() > covers {
-            ((column - covers_width - gaps) / (row.len() - covers) as f32).max(40.0)
-        } else {
-            0.0
-        };
-        let in_row = row.len() > 1;
-        let mut x = left;
-        let mut tallest: f32 = 0.0;
-        for &(index, item) in &row {
-            let width = if !in_row {
-                column
-            } else if item.block == NowPlayingBlock::Cover {
-                cover_side(item)
-            } else {
-                share
-            };
-            let full = Rect::from_min_max(
-                pos2(x, y),
-                pos2(x + width, area.bottom().max(y + 1.0) + 2000.0),
-            );
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(full)
-                    .layout(Layout::top_down(Align::Min)),
-            );
-            child.set_width(width);
-            let filler = item.block == NowPlayingBlock::Spacer && spacer_height(item.size).is_none();
-            // In a row, writing reads best from the left unless asked otherwise.
-            let align = item.align.or(layout.align).or(in_row.then_some(BlockAlign::Start));
-            let used = block(
-                &mut child,
-                app,
-                track,
-                item,
-                Shape { column: width, align, in_row },
-                if filler && !in_row { fill } else { 0.0 },
-                actions,
-            );
-            let rect = Rect::from_min_size(
-                pos2(used.left(), y),
-                vec2(used.width(), used.height().max(4.0)),
-            );
-            drawn.push((
-                index,
-                rect.intersect(Rect::from_min_max(
-                    pos2(x, y),
-                    pos2(x + width, y + rect.height()),
-                )),
-            ));
-            tallest = tallest.max(used.height());
-            if filler && !in_row {
-                fixed -= used.height();
-            }
-            x += width + 16.0;
+    let start = top + lowered;
+    let mut stacked = Stacked { ui, app, track, layout, fill, actions, drawn };
+    let (y, fixed) = if middle_only {
+        stacked.stack(NowPlayingZone::Middle, left, column, start)
+    } else {
+        // The Top across, the columns in use side by side, the Bottom across: each place its own stack of blocks.
+        let (mut y, mut fixed) = stacked.stack(NowPlayingZone::Top, left, column, start);
+        let columns = layout.columns();
+        let gaps = 28.0 * columns.len().saturating_sub(1) as f32;
+        let (mut x, mut lowest, mut tallest) = (left, y, 0.0_f32);
+        for (zone, share) in columns {
+            let w = ((column - gaps) * share).max(120.0);
+            let (bottom, used) = stacked.stack(zone, x, w, y);
+            lowest = lowest.max(bottom);
+            tallest = tallest.max(used);
+            x += w + 28.0;
         }
-        y += tallest;
+        y = lowest;
         fixed += tallest;
-    }
+        let (bottom, used) = stacked.stack(NowPlayingZone::Bottom, left, column, y);
+        (bottom, fixed + used)
+    };
+    let ui = stacked.ui;
     ui.data_mut(|d| d.insert_temp(fixed_id, fixed));
     ui.allocate_rect(
         Rect::from_min_max(
@@ -1024,6 +1080,94 @@ pub fn now_playing(
     );
 }
 
+/// What drawing a place's blocks needs, kept together so each place is drawn the same way.
+struct Stacked<'a, 'b> {
+    ui: &'a mut egui::Ui,
+    app: &'a App,
+    track: &'a Track,
+    layout: &'a CustomNowPlaying,
+    fill: f32,
+    actions: &'a mut Vec<Action>,
+    drawn: &'b mut Drawn,
+}
+
+impl Stacked<'_, '_> {
+    /// `zone`'s blocks, top to bottom from `y` in a column `column` wide at `left`; where they ended, and how much of
+    /// that was not a space that fills.
+    fn stack(&mut self, zone: NowPlayingZone, left: f32, column: f32, mut y: f32) -> (f32, f32) {
+        let (app, track, layout) = (self.app, self.track, self.layout);
+        let area = self.ui.clip_rect();
+        let mut fixed = 0.0;
+        for row in layout.rows(zone) {
+            let gap = row[0].1.gap_above as f32;
+            y += gap;
+            fixed += gap;
+            // A row of blocks side by side: a cover keeps a side of its own, the rest share what is left.
+            let covers = row.iter().filter(|(_, b)| b.block == NowPlayingBlock::Cover).count();
+            let cover_side = |b: &BlockItem| (120.0 * b.size.scale()).round();
+            let gaps = 16.0 * row.len().saturating_sub(1) as f32;
+            let covers_width: f32 = row.iter().filter(|(_, b)| b.block == NowPlayingBlock::Cover).map(|(_, b)| cover_side(b)).sum();
+            let share = if row.len() > covers {
+                ((column - covers_width - gaps) / (row.len() - covers) as f32).max(40.0)
+            } else {
+                0.0
+            };
+            let in_row = row.len() > 1;
+            let mut x = left;
+            let mut tallest: f32 = 0.0;
+            for &(index, item) in &row {
+                let width = if !in_row {
+                    column
+                } else if item.block == NowPlayingBlock::Cover {
+                    cover_side(item)
+                } else {
+                    share
+                };
+                let full = Rect::from_min_max(
+                    pos2(x, y),
+                    pos2(x + width, area.bottom().max(y + 1.0) + 2000.0),
+                );
+                let mut child = self.ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(full)
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                child.set_width(width);
+                let filler = item.block == NowPlayingBlock::Spacer && spacer_height(item.size).is_none();
+                // In a row, writing reads best from the left unless asked otherwise.
+                let align = item.align.or(layout.align).or(in_row.then_some(BlockAlign::Start));
+                let used = block(
+                    &mut child,
+                    app,
+                    track,
+                    item,
+                    Shape { column: width, align, in_row },
+                    if filler && !in_row { self.fill } else { 0.0 },
+                    self.actions,
+                );
+                let rect = Rect::from_min_size(
+                    pos2(used.left(), y),
+                    vec2(used.width(), used.height().max(4.0)),
+                );
+                self.drawn.push((
+                    index,
+                    rect.intersect(Rect::from_min_max(
+                        pos2(x, y),
+                        pos2(x + width, y + rect.height()),
+                    )),
+                ));
+                tallest = tallest.max(used.height());
+                if filler && !in_row {
+                    fixed -= used.height();
+                }
+                x += width + 16.0;
+            }
+            y += tallest;
+            fixed += tallest;
+        }
+        (y, fixed)
+    }
+}
 /// Writing lined up as asked; the middle when not.
 fn across(align: Option<BlockAlign>) -> Align {
     match align.unwrap_or(BlockAlign::Centre) {

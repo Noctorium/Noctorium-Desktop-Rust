@@ -576,7 +576,7 @@ fn taskbar(ui: &mut egui::Ui, app: &App, full: Rect, bar: &Bar, actions: &mut Ve
 }
 
 /// Noctorium's mark on the start button, where Windows had its flag.
-fn start_mark(ui: &egui::Ui, start: Rect) {
+pub(super) fn start_mark(ui: &egui::Ui, start: Rect) {
     let side = 20.0;
     let at = Rect::from_min_size(pos2(start.left() + 10.0, start.center().y - side / 2.0), Vec2::splat(side));
     egui::Image::from_bytes("bytes://noctorium-mark.png", widgets::MARK_PNG).corner_radius(5).paint_at(ui, at);

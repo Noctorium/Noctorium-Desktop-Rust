@@ -23,7 +23,8 @@ pub enum Editing {
 trait Edited: Clone + PartialEq + Default + Send + Sync + 'static {
     type Part: Clone;
     const TITLE: &'static str;
-    const TODAY: &'static str;
+    /// What "start again" starts from, and the button's words: the look in use now.
+    fn today(looks: &Looks) -> (String, Self);
     const SWITCH: &'static str;
     const SETTINGS: SettingsPage;
     fn of(looks: &Looks) -> &Self;
@@ -43,7 +44,9 @@ trait Edited: Clone + PartialEq + Default + Send + Sync + 'static {
 impl Edited for CustomPlayerBar {
     type Part = BarItem;
     const TITLE: &'static str = "Player bar editor";
-    const TODAY: &'static str = "Start again from today's bar";
+    fn today(looks: &Looks) -> (String, Self) {
+        (format!("Start from the bar I use now ({})", looks.player_bar.label()), CustomPlayerBar::of_style(looks.player_bar))
+    }
     const SWITCH: &'static str = "Use my own player bar";
     const SETTINGS: SettingsPage = SettingsPage::PlayerBar;
     fn of(looks: &Looks) -> &Self {
@@ -90,7 +93,12 @@ impl Edited for CustomPlayerBar {
 impl Edited for CustomNowPlaying {
     type Part = BlockItem;
     const TITLE: &'static str = "Now playing editor";
-    const TODAY: &'static str = "Start again from today's Now playing";
+    fn today(looks: &Looks) -> (String, Self) {
+        match CustomNowPlaying::of_layout(looks.now_playing) {
+            Some(n) => (format!("Start from the Now playing I use now ({})", looks.now_playing.label()), n),
+            None => ("Start again from Like today".into(), CustomNowPlaying::default()),
+        }
+    }
     const SWITCH: &'static str = "Use my own Now playing";
     const SETTINGS: SettingsPage = SettingsPage::NowPlaying;
     fn of(looks: &Looks) -> &Self {
@@ -253,8 +261,9 @@ fn edit<T: Lanes>(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
                     }
                 }
             });
-        if ui.button(T::TODAY).clicked() {
-            let mut to = T::default();
+        let (words, today) = T::today(&app.settings.looks);
+        if ui.button(words).clicked() {
+            let mut to = today;
             to.set_on(now.on());
             change = Some(Change { to, key: None });
             state.picked = None;
@@ -621,42 +630,47 @@ impl Lanes for CustomPlayerBar {
 
     fn lanes(ui: &mut Ui, app: &App, now: &Self, picked: &mut Option<usize>) -> Option<Self> {
         let mut out = None;
-        let gap = 10.0;
-        let width = (ui.available_width() - gap * 2.0) / 3.0;
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (zone, name) in [
-                (BarZone::Start, "Left"),
-                (BarZone::Centre, "Middle"),
-                (BarZone::End, "Right"),
-            ] {
-                let parts: Vec<(usize, String)> = now
-                    .placed(zone)
-                    .into_iter()
-                    .map(|(i, p)| (i, chip_name(p.element.label(), p.size)))
-                    .collect();
-                if let Some(drop) = lane(
-                    ui,
-                    app,
-                    name,
-                    width,
-                    &parts,
-                    picked,
-                    ("bar-lane", zone as u8),
-                ) {
-                    out = Some(match drop {
-                        Drop::Moved { index, at } => now.clone().move_to(index, zone, at),
-                    });
-                }
-            }
-        });
-        ui.add_space(10.0);
+        // Not shown first, so a part to add is in sight without scrolling past the bar.
         let hidden: Vec<(usize, String)> = CustomPlayerBar::hidden(now)
             .into_iter()
             .map(|(i, p)| (i, p.element.label().to_string()))
             .collect();
         if let Some(index) = tray(ui, app, &hidden, picked, "bar-tray") {
             out = Some(now.clone().hide(index));
+        }
+        ui.add_space(10.0);
+        // Shaped like the bar: Left, Middle and Right across, a row of lanes for each row in use and one more.
+        let gap = 10.0;
+        let width = (ui.available_width() - gap * 2.0) / 3.0;
+        let lines = now.board_lines();
+        for line in 0..lines {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (zone, name) in [
+                    (BarZone::Start, "Left"),
+                    (BarZone::Centre, "Middle"),
+                    (BarZone::End, "Right"),
+                ] {
+                    let parts: Vec<(usize, String)> = now
+                        .placed_on(zone, line)
+                        .into_iter()
+                        .map(|(i, p)| (i, chip_name(p.element.label(), p.size)))
+                        .collect();
+                    let title = match line {
+                        _ if lines == 1 => name.to_string(),
+                        0 => format!("{name} · top row"),
+                        1 => format!("{name} · second row"),
+                        _ => format!("{name} · third row"),
+                    };
+                    let tall = if lines == 1 { 120.0 } else { 64.0 };
+                    if let Some(Drop::Moved { index, at }) =
+                        lane(ui, app, &title, width, tall, &parts, picked, ("bar-lane", zone as u8, line))
+                    {
+                        out = Some(now.clone().move_to_line(index, zone, line, at));
+                    }
+                }
+            });
+            ui.add_space(6.0);
         }
         ui.horizontal(|ui| {
             if ui
@@ -677,7 +691,6 @@ impl Lanes for CustomPlayerBar {
         out
     }
 }
-
 impl Lanes for CustomNowPlaying {
     fn preview(ui: &mut Ui, app: &App, now: &Self, picked: Option<usize>) -> Option<usize> {
         // Laid out at the size Now playing really gets here, then drawn smaller: the same layout, only scaled.
@@ -752,25 +765,8 @@ impl Lanes for CustomNowPlaying {
     }
 
     fn lanes(ui: &mut Ui, app: &App, now: &Self, picked: &mut Option<usize>) -> Option<Self> {
+        use NowPlayingZone::*;
         let mut out = None;
-        let parts: Vec<(usize, String)> = now
-            .placed()
-            .into_iter()
-            .map(|(i, b)| (i, chip_name(b.block.label(), b.size)))
-            .collect();
-        let width = ui.available_width();
-        if let Some(Drop::Moved { index, at }) = lane(
-            ui,
-            app,
-            "Top to bottom",
-            width,
-            &parts,
-            picked,
-            ("np-lane", 0),
-        ) {
-            out = Some(now.clone().move_to(index, at));
-        }
-        ui.add_space(10.0);
         let hidden: Vec<(usize, String)> = CustomNowPlaying::hidden(now)
             .into_iter()
             .map(|(i, b)| (i, b.block.label().to_string()))
@@ -778,17 +774,41 @@ impl Lanes for CustomNowPlaying {
         if let Some(index) = tray(ui, app, &hidden, picked, "np-tray") {
             out = Some(now.clone().hide(index));
         }
+        ui.add_space(10.0);
+        // Shaped like the screen: the Top across, three columns, the Bottom across.
+        let mut place = |ui: &mut Ui, zone: NowPlayingZone, name: &str, width: f32, tall: f32| {
+            let parts: Vec<(usize, String)> = now
+                .placed_in(zone)
+                .into_iter()
+                .map(|(i, b)| (i, chip_name(b.block.label(), b.size)))
+                .collect();
+            if let Some(Drop::Moved { index, at }) = lane(ui, app, name, width, tall, &parts, picked, ("np-lane", zone as u8)) {
+                out = Some(now.clone().move_to(index, zone, at));
+            }
+        };
+        let full = ui.available_width();
+        place(ui, Top, "Across the top", full, 56.0);
+        ui.add_space(6.0);
+        let gap = 10.0;
+        let third = (full - gap * 2.0) / 3.0;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            place(ui, Left, "Left", third, 160.0);
+            place(ui, Middle, "Middle", third, 160.0);
+            place(ui, Right, "Right", third, 160.0);
+        });
+        ui.add_space(6.0);
+        place(ui, Bottom, "Across the foot", full, 56.0);
         if ui
             .button("+ Space")
-            .on_hover_text("A gap at the bottom")
+            .on_hover_text("A gap at the bottom of the Middle")
             .clicked()
         {
-            out = Some(now.clone().add_block(NowPlayingBlock::Spacer));
+            out = Some(now.clone().add_block(NowPlayingBlock::Spacer, Middle));
         }
         out
     }
 }
-
 fn chip_name(name: &str, size: PartSize) -> String {
     if size == PartSize::Medium {
         name.to_string()
@@ -883,11 +903,13 @@ fn chip(
 }
 
 /// A lane of parts in their order, that parts can be dropped into anywhere.
+#[allow(clippy::too_many_arguments)]
 fn lane(
     ui: &mut Ui,
     app: &App,
     name: &str,
     width: f32,
+    tall: f32,
     parts: &[(usize, String)],
     picked: &mut Option<usize>,
     salt: impl std::hash::Hash,
@@ -902,7 +924,7 @@ fn lane(
         .show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.set_width(width - 20.0);
-                ui.set_min_height(120.0);
+                ui.set_min_height(tall);
                 ui.label(
                     RichText::new(name)
                         .font(theme::bold(13.0))
