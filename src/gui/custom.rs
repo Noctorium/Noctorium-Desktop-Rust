@@ -168,6 +168,9 @@ fn part_width(ui: &egui::Ui, app: &App, item: &BarItem, height: f32) -> Option<f
         BarElement::Speed => 44.0,
         BarElement::Sleep => 34.0 * s + if app.sleep.is_some() { 40.0 } else { 0.0 },
         BarElement::Spacer => return spacer_width(item.size),
+        BarElement::Seek => return seek_width(item.size),
+        BarElement::Clock => 52.0 * s,
+        BarElement::Back10 | BarElement::Forward10 => 40.0 * s,
         BarElement::Divider => 13.0,
         _ => 34.0 * s,
     })
@@ -486,6 +489,19 @@ fn part(
                         row.ctx().request_repaint();
                     }
                 }
+                TitleLines::Both if !layout.two_line_title(item) => {
+                    // Too low a bar for two lines: the artist after the title on one, so neither is cut in half.
+                    let mut job = egui::text::LayoutJob::default();
+                    job.append(&track.title, 0.0, egui::TextFormat::simple(theme::bold(size - 1.0), title_colour));
+                    job.append(
+                        &format!("  ·  {}", track.artist_line()),
+                        0.0,
+                        egui::TextFormat::simple(theme::regular(size - 1.0), colour.map_or(app.palette.subtext, |c| c.gamma_multiply(0.8))),
+                    );
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+                    let galley = row.fonts(|f| f.layout_job(job));
+                    row.painter_at(rect).galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, title_colour);
+                }
                 lines => {
                     row.allocate_ui_with_layout(
                         rect.size(),
@@ -665,6 +681,89 @@ fn part(
         BarElement::Speed => player::speed_button(row, app, actions),
         BarElement::Sleep => player::sleep_button(row, app, actions),
         BarElement::Spacer => {}
+        BarElement::Seek => {
+            let (at, length) = position(app);
+            let times = player::elapsed_over_total(at, length, shown_track(app).is_some_and(|t| t.provider.is_radio()), "–:––");
+            if item.times_after {
+                // The seek bar's size is how much room it takes, not how big its writing is.
+                let font = theme::regular(12.0);
+                let ink = colour.unwrap_or(app.palette.subtext);
+                let wide = row.fonts(|f| f.layout_no_wrap(times.clone(), font.clone(), ink).size().x) + 10.0;
+                row.painter_at(rect).text(rect.right_center(), Align2::RIGHT_CENTER, times, font, ink);
+                let bar = Rect::from_min_max(pos2(rect.left(), rect.center().y - 8.0), pos2(rect.right() - wide, rect.center().y + 8.0));
+                if bar.width() > 20.0 {
+                    // The seek bar writes a time at each end; clipped to the bar, only the joined ones after it show.
+                    let mut inside = row.new_child(UiBuilder::new().max_rect(bar));
+                    inside.set_clip_rect(bar.expand2(vec2(2.0, 8.0)).intersect(row.clip_rect()));
+                    player::seek_bar_in(&mut inside, app, palette, bar, at, length, inputs, actions);
+                }
+            } else {
+                // One time at each end, written by the seek bar itself.
+                let bar = Rect::from_min_max(pos2(rect.left() + 42.0, rect.center().y - 8.0), pos2(rect.right() - 42.0, rect.center().y + 8.0));
+                if bar.width() > 20.0 {
+                    player::seek_bar_in(row, app, palette, bar, at, length, inputs, actions);
+                }
+            }
+        }
+        BarElement::Stop => {
+            if icons::icon_button(row, &palette, Icon::Stop, button, false, "Stop").clicked() {
+                actions.push(Action::Stop);
+            }
+        }
+        BarElement::Add => {
+            let add = icons::icon_button(row, &palette, Icon::Plus, button, false, "Add to a playlist");
+            egui::Popup::menu(&add).show(|ui| {
+                ui.set_min_width(180.0);
+                let Some(track) = track.clone() else {
+                    ui.label("Nothing playing");
+                    return;
+                };
+                if ui.button("New playlist").clicked() {
+                    actions.push(Action::AddToNewPlaylist(track.clone()));
+                    ui.close();
+                }
+                for playlist in app.library.playlists.iter().filter(|p| p.smart.is_none()) {
+                    if ui.button(&playlist.title).clicked() {
+                        actions.push(Action::AddToPlaylist { id: playlist.id.clone(), track: track.clone() });
+                        ui.close();
+                    }
+                }
+            });
+        }
+        BarElement::Menu => {
+            if let Some(track) = &track {
+                song_menu(row, app, track, &palette, button, actions);
+            }
+        }
+        BarElement::Clock => {
+            use chrono::Timelike;
+            let now = chrono::Local::now();
+            row.painter().text(
+                rect.left_center(),
+                Align2::LEFT_CENTER,
+                now.format("%H:%M").to_string(),
+                theme::regular(12.0 * s),
+                colour.unwrap_or(app.palette.faint),
+            );
+            row.ctx().request_repaint_after(std::time::Duration::from_secs(60 - now.second() as u64));
+        }
+        BarElement::Back10 | BarElement::Forward10 => {
+            let back = item.element == BarElement::Back10;
+            let (at, length) = position(app);
+            let label = if back { "−10" } else { "+10" };
+            let hint = if back { "Back 10 seconds" } else { "Forward 10 seconds" };
+            let clicked = row
+                .add_sized(
+                    vec2(rect.width(), button),
+                    egui::Button::new(RichText::new(label).font(theme::bold(12.5 * s)).color(colour.unwrap_or(app.palette.text))).frame(false),
+                )
+                .on_hover_text(hint)
+                .clicked();
+            if clicked && length > 0 {
+                let jump = JUMP_MS as i64;
+                actions.push(Action::Seek(if back { (at - jump).max(0) } else { (at + jump).min(length) }));
+            }
+        }
         BarElement::Divider => {
             let x = rect.center().x;
             row.painter().vline(
@@ -840,46 +939,80 @@ pub fn now_playing(
     } else {
         0.0
     };
-    let mut y = top;
+    // Up and down, when nothing fills: the room the blocks left last time, above them or split either side.
+    let lowered = match (fillers, layout.vertical) {
+        (0, Some(VerticalPlace::Middle)) => ((room - last_fixed) / 2.0).max(0.0),
+        (0, Some(VerticalPlace::Bottom)) => (room - last_fixed).max(0.0),
+        _ => 0.0,
+    };
+    let mut y = top + lowered;
     let mut fixed = 0.0;
-    for (index, item) in layout.placed() {
-        y += item.gap_above as f32;
-        fixed += item.gap_above as f32;
-        let full = Rect::from_min_max(
-            pos2(left, y),
-            pos2(left + column, area.bottom().max(y + 1.0) + 2000.0),
-        );
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .max_rect(full)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        child.set_width(column);
-        let filler = item.block == NowPlayingBlock::Spacer && spacer_height(item.size).is_none();
-        let used = block(
-            &mut child,
-            app,
-            track,
-            item,
-            column,
-            if filler { fill } else { 0.0 },
-            actions,
-        );
-        let rect = Rect::from_min_size(
-            pos2(used.left(), y),
-            vec2(used.width(), used.height().max(4.0)),
-        );
-        drawn.push((
-            index,
-            rect.intersect(Rect::from_min_max(
-                pos2(left, y),
-                pos2(left + column, y + rect.height()),
-            )),
-        ));
-        y += used.height();
-        if !filler {
-            fixed += used.height();
+    for row in layout.rows() {
+        let gap = row[0].1.gap_above as f32;
+        y += gap;
+        fixed += gap;
+        // A row of blocks side by side: a cover keeps a side of its own, the rest share what is left.
+        let covers = row.iter().filter(|(_, b)| b.block == NowPlayingBlock::Cover).count();
+        let cover_side = |b: &BlockItem| (120.0 * b.size.scale()).round();
+        let gaps = 16.0 * row.len().saturating_sub(1) as f32;
+        let covers_width: f32 = row.iter().filter(|(_, b)| b.block == NowPlayingBlock::Cover).map(|(_, b)| cover_side(b)).sum();
+        let share = if row.len() > covers {
+            ((column - covers_width - gaps) / (row.len() - covers) as f32).max(40.0)
+        } else {
+            0.0
+        };
+        let in_row = row.len() > 1;
+        let mut x = left;
+        let mut tallest: f32 = 0.0;
+        for &(index, item) in &row {
+            let width = if !in_row {
+                column
+            } else if item.block == NowPlayingBlock::Cover {
+                cover_side(item)
+            } else {
+                share
+            };
+            let full = Rect::from_min_max(
+                pos2(x, y),
+                pos2(x + width, area.bottom().max(y + 1.0) + 2000.0),
+            );
+            let mut child = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(full)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            child.set_width(width);
+            let filler = item.block == NowPlayingBlock::Spacer && spacer_height(item.size).is_none();
+            // In a row, writing reads best from the left unless asked otherwise.
+            let align = item.align.or(layout.align).or(in_row.then_some(BlockAlign::Start));
+            let used = block(
+                &mut child,
+                app,
+                track,
+                item,
+                Shape { column: width, align, in_row },
+                if filler && !in_row { fill } else { 0.0 },
+                actions,
+            );
+            let rect = Rect::from_min_size(
+                pos2(used.left(), y),
+                vec2(used.width(), used.height().max(4.0)),
+            );
+            drawn.push((
+                index,
+                rect.intersect(Rect::from_min_max(
+                    pos2(x, y),
+                    pos2(x + width, y + rect.height()),
+                )),
+            ));
+            tallest = tallest.max(used.height());
+            if filler && !in_row {
+                fixed -= used.height();
+            }
+            x += width + 16.0;
         }
+        y += tallest;
+        fixed += tallest;
     }
     ui.data_mut(|d| d.insert_temp(fixed_id, fixed));
     ui.allocate_rect(
@@ -889,6 +1022,27 @@ pub fn now_playing(
         ),
         Sense::hover(),
     );
+}
+
+/// Writing lined up as asked; the middle when not.
+fn across(align: Option<BlockAlign>) -> Align {
+    match align.unwrap_or(BlockAlign::Centre) {
+        BlockAlign::Start => Align::Min,
+        BlockAlign::Centre => Align::Center,
+        BlockAlign::End => Align::Max,
+    }
+}
+
+/// The song's menu behind a "⋮" button: the same one a song's row opens.
+fn song_menu(ui: &mut egui::Ui, app: &App, track: &Track, palette: &Palette, size: f32, actions: &mut Vec<Action>) {
+    let button = ui
+        .add_sized(
+            Vec2::splat(size),
+            egui::Button::new(RichText::new("⋮").font(theme::bold(size * 0.55)).color(palette.subtext)).frame(false),
+        )
+        .on_hover_text("Song menu");
+    let liked = app.library.is_liked(track);
+    egui::Popup::menu(&button).show(|ui| widgets::track_menu(ui, app, track, 0, 1, &RowPlace::List, liked, actions));
 }
 
 /// Where a block of `width` starts across `ui`'s column, lined up as asked.
@@ -901,16 +1055,26 @@ fn lined_up(ui: &egui::Ui, align: Option<BlockAlign>, width: f32) -> f32 {
     }
 }
 
+/// The room a block is given: how wide, which way it lines up, and whether it shares a row with others.
+struct Shape {
+    column: f32,
+    align: Option<BlockAlign>,
+    in_row: bool,
+}
+
 /// One block, drawn from the top of `ui`; what it took.
 fn block(
     ui: &mut egui::Ui,
     app: &App,
     track: &Track,
     item: &BlockItem,
-    column: f32,
+    shape: Shape,
     fill: f32,
     actions: &mut Vec<Action>,
 ) -> Rect {
+    let Shape { column, align, in_row } = shape;
+    // How wide a block that can be narrower is, as asked.
+    let wide = |most: f32| item.width.map_or(most, |p| column * p as f32 / 100.0).min(most);
     let s = item.size.scale();
     let colour = colour_of(app, item.colour, item.argb);
     let palette = tinted(app.palette, colour);
@@ -926,8 +1090,12 @@ fn block(
     };
     match item.block {
         NowPlayingBlock::Cover => {
-            let side = (column.min(520.0) * 0.72 * s).min(column).round();
-            let rect = taken(ui, Vec2::splat(side), item.align);
+            let side = if in_row {
+                column
+            } else {
+                (column.min(520.0) * 0.72 * s).min(column).round()
+            };
+            let rect = taken(ui, Vec2::splat(side), align);
             if app.visualiser_open {
                 let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
                 pages::visualiser(
@@ -958,12 +1126,8 @@ fn block(
             rect
         }
         NowPlayingBlock::Title => {
-            let align = item.align.unwrap_or(BlockAlign::Centre);
-            let halign = match align {
-                BlockAlign::Start => Align::Min,
-                BlockAlign::Centre => Align::Center,
-                BlockAlign::End => Align::Max,
-            };
+            let align = align.unwrap_or(BlockAlign::Centre);
+            let halign = across(Some(align));
             let ink = colour.unwrap_or(app.palette.text);
             let mut job = egui::text::LayoutJob::simple(
                 track.title.clone(),
@@ -1007,7 +1171,7 @@ fn block(
             )
         }
         NowPlayingBlock::Seekbar => {
-            let rect = taken(ui, vec2(column, 30.0), None);
+            let rect = taken(ui, vec2(wide(column), 30.0), align);
             let (at, length) = position(app);
             let bar = Rect::from_min_max(
                 pos2(rect.left() + 44.0, rect.top() + 6.0),
@@ -1023,7 +1187,7 @@ fn block(
             let small = (play_size * 0.74).max(28.0);
             let count = if side { 4.0 } else { 2.0 };
             let width = small * count + play_size + 10.0 * (count + 1.0);
-            let rect = taken(ui, vec2(width, play_size + 4.0), None);
+            let rect = taken(ui, vec2(width, play_size + 4.0), align);
             let mut row = ui.new_child(
                 UiBuilder::new()
                     .max_rect(rect)
@@ -1097,7 +1261,7 @@ fn block(
             let liked = app.library.is_liked(track);
             let radio = track.provider.is_radio();
             let count = if radio { 3.0 } else { 4.0 };
-            let rect = taken(ui, vec2(count * size + (count - 1.0) * 8.0, size), None);
+            let rect = taken(ui, vec2(count * size + (count - 1.0) * 8.0, size), align);
             let mut row = ui.new_child(
                 UiBuilder::new()
                     .max_rect(rect)
@@ -1155,7 +1319,7 @@ fn block(
             rect
         }
         NowPlayingBlock::Lyrics => {
-            let rect = taken(ui, vec2(column, 260.0 * s), None);
+            let rect = taken(ui, vec2(wide(column), 260.0 * s), align);
             let mut child = ui.new_child(
                 UiBuilder::new()
                     .max_rect(rect)
@@ -1188,7 +1352,7 @@ fn block(
             rect
         }
         NowPlayingBlock::UpNext => {
-            let rect = taken(ui, vec2(column, 240.0 * s), None);
+            let rect = taken(ui, vec2(wide(column), 240.0 * s), align);
             let mut child = ui.new_child(
                 UiBuilder::new()
                     .max_rect(rect)
@@ -1206,8 +1370,8 @@ fn block(
             rect
         }
         NowPlayingBlock::Visualiser => {
-            let width = column.min(460.0);
-            let rect = taken(ui, vec2(width, 90.0 * s), None);
+            let width = item.width.map_or(column.min(460.0), |_| wide(column));
+            let rect = taken(ui, vec2(width, 90.0 * s), align);
             let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
             pages::visualiser(
                 &mut child,
@@ -1219,7 +1383,7 @@ fn block(
             rect
         }
         NowPlayingBlock::Artist => {
-            ui.with_layout(Layout::top_down(Align::Center), |ui| {
+            ui.with_layout(Layout::top_down(across(align)), |ui| {
                 ui.set_width(column);
                 pages::follow_button(ui, app, track, actions);
             });
@@ -1229,11 +1393,7 @@ fn block(
             )
         }
         NowPlayingBlock::Info => {
-            let halign = match item.align.unwrap_or(BlockAlign::Centre) {
-                BlockAlign::Start => Align::Min,
-                BlockAlign::Centre => Align::Center,
-                BlockAlign::End => Align::Max,
-            };
+            let halign = across(align);
             ui.with_layout(Layout::top_down(halign), |ui| {
                 ui.set_width(column);
                 ui.horizontal(|ui| {
@@ -1259,6 +1419,49 @@ fn block(
                 pos2(ui.max_rect().left(), top),
                 pos2(ui.max_rect().left() + column, ui.cursor().top()),
             )
+        }
+        NowPlayingBlock::Queue if item.width.is_some() => {
+            // Narrower than the column: the same list, in a column of its own lined up as asked.
+            let w = wide(column);
+            let full = Rect::from_min_max(
+                pos2(lined_up(ui, align, w), top),
+                pos2(lined_up(ui, align, w) + w, ui.max_rect().bottom()),
+            );
+            let mut child = ui.new_child(UiBuilder::new().max_rect(full).layout(Layout::top_down(Align::Min)));
+            child.set_width(w);
+            let used = block(
+                &mut child,
+                app,
+                track,
+                &BlockItem { width: None, ..item.clone() },
+                Shape { column: w, align, in_row },
+                fill,
+                actions,
+            );
+            ui.allocate_rect(Rect::from_min_size(pos2(ui.max_rect().left(), top), vec2(column, used.height())), Sense::hover());
+            used
+        }
+        NowPlayingBlock::Like => {
+            let size = 36.0 * s;
+            let rect = taken(ui, vec2(size * 2.0 + 8.0, size), align);
+            let mut row = ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
+            row.spacing_mut().item_spacing.x = 8.0;
+            let liked = app.library.is_liked(track);
+            if !track.provider.is_radio()
+                && icons::icon_button(
+                    &mut row,
+                    &palette,
+                    if liked { Icon::HeartFilled } else { Icon::Heart },
+                    size,
+                    liked,
+                    if liked { "Remove from Liked songs" } else { "Add to Liked songs" },
+                )
+                .clicked()
+            {
+                actions.push(Action::ToggleLike(track.clone()));
+            }
+            song_menu(&mut row, app, track, &palette, size, actions);
+            rect
         }
         NowPlayingBlock::Queue => {
             ui.label(
@@ -1286,7 +1489,7 @@ fn block(
             )
         }
         NowPlayingBlock::Volume => {
-            let rect = taken(ui, vec2(column.min(260.0), 36.0), None);
+            let rect = taken(ui, vec2(item.width.map_or(column.min(260.0), |_| wide(column)), 36.0), align);
             let mut row = ui.new_child(
                 UiBuilder::new()
                     .max_rect(rect)

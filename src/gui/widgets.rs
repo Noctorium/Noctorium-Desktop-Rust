@@ -399,7 +399,7 @@ fn place_key(place: &RowPlace) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn track_menu(
+pub(super) fn track_menu(
     ui: &mut Ui,
     app: &App,
     track: &Track,

@@ -30,10 +30,23 @@ choice!(
         Visualiser => ("Visualiser", ""),
         Speed => ("Speed", ""),
         Sleep => ("Sleep timer", ""),
+        /// A slider to seek with among the buttons, as the Toolbar bar has it.
+        Seek => ("Seek bar", ""),
+        Stop => ("Stop", ""),
+        Add => ("Add to a playlist", ""),
+        Menu => ("Song menu", ""),
+        Clock => ("Clock", ""),
+        #[serde(rename = "BACK_10")]
+        Back10 => ("Back 10 s", ""),
+        #[serde(rename = "FORWARD_10")]
+        Forward10 => ("Forward 10 s", ""),
         Spacer => ("Space", ""),
         Divider => ("Divider", ""),
     }
 );
+
+/// The seconds the Back and Forward parts jump by, in milliseconds.
+pub const JUMP_MS: u64 = 10_000;
 
 impl BarElement {
     /// A space or a divider: there as many times as it was put there.
@@ -190,6 +203,9 @@ pub struct BarItem {
     /// For the play button.
     #[serde(default)]
     pub play: PlayStyle,
+    /// For the seek bar: both times together after it, rather than one at each end.
+    #[serde(default = "yes")]
+    pub times_after: bool,
 }
 
 impl BarItem {
@@ -206,6 +222,7 @@ impl BarItem {
             title: TitleLines::Both,
             time: TimeShown::Both,
             play: PlayStyle::Standard,
+            times_after: true,
         }
     }
     fn hidden(element: BarElement, zone: BarZone) -> BarItem {
@@ -334,6 +351,20 @@ impl CustomPlayerBar {
         self.spacing = self.spacing.clamp(0, 24);
         self.padding = self.padding.map(|p| p.clamp(0, 40));
         self
+    }
+
+    /// Whether `zone` holds a part that takes what room is left: a space or a seek bar set to fill the gap.
+    pub fn fills(&self, zone: BarZone) -> bool {
+        self.placed(zone).iter().any(|(_, i)| {
+            (i.element == BarElement::Spacer && spacer_width(i.size).is_none())
+                || (i.element == BarElement::Seek && seek_width(i.size).is_none())
+        })
+    }
+
+    /// Whether the title part `item` has room for the title over the artist; a lower bar puts them on one line, so
+    /// the artist is not cut in half.
+    pub fn two_line_title(&self, item: &BarItem) -> bool {
+        self.height as f32 >= 36.0 * item.size.scale() + 8.0
     }
 
     /// What `zone` draws, each with its place in `items`.
@@ -509,6 +540,27 @@ impl CustomPlayerBar {
                 },
             },
             Preset {
+                name: "Toolbar style",
+                about: "Buttons, the song, then a seek bar that fills the gap and the volume",
+                value: {
+                    let b = CustomPlayerBar {
+                        progress: BarProgress::None,
+                        ..Self::of(&[
+                            (Previous, S),
+                            (Play, S),
+                            (Next, S),
+                            (Divider, S),
+                            (Cover, S),
+                            (Title, S),
+                            (Seek, E),
+                            (Volume, E),
+                        ])
+                    };
+                    let seek = b.items.iter().position(|i| i.element == Seek).unwrap_or(0);
+                    b.with(seek, |i| i.size = PartSize::Huge)
+                },
+            },
+            Preset {
                 name: "Colourful",
                 about: "The bar in the cover's colour",
                 value: CustomPlayerBar {
@@ -539,7 +591,18 @@ choice!(
         Info => ("Album", ""),
         Queue => ("Next songs", ""),
         Volume => ("Volume", ""),
+        Like => ("Like and the song menu", ""),
         Spacer => ("Space", ""),
+    }
+);
+
+choice!(
+    /// Where the blocks sit up and down when none of them takes the room left.
+    VerticalPlace {
+        #[default]
+        Top => ("Top", ""),
+        Middle => ("Middle", ""),
+        Bottom => ("Bottom", ""),
     }
 );
 
@@ -605,6 +668,12 @@ pub struct BlockItem {
     /// For the controls: shuffle and repeat either side; None for the app's own (the desktop has them not).
     #[serde(default)]
     pub side_buttons: Option<bool>,
+    /// How much of the width it takes, in percent; None for the app's own.
+    #[serde(default)]
+    pub width: Option<i32>,
+    /// Drawn in one row with the block above it rather than under it.
+    #[serde(default)]
+    pub beside: bool,
 }
 
 impl BlockItem {
@@ -622,6 +691,8 @@ impl BlockItem {
             spin: false,
             max_lines: 2,
             side_buttons: None,
+            width: None,
+            beside: false,
         }
     }
     fn hidden(block: NowPlayingBlock) -> BlockItem {
@@ -644,6 +715,10 @@ pub struct CustomNowPlaying {
     pub padding: Option<i32>,
     /// How wide it may be on a big window.
     pub max_width: i32,
+    /// How every block lines up unless it says otherwise; None for the app's own.
+    pub align: Option<BlockAlign>,
+    /// Up and down, when no block takes the room left; None for the app's own.
+    pub vertical: Option<VerticalPlace>,
 }
 
 impl Default for CustomNowPlaying {
@@ -671,6 +746,8 @@ impl Default for CustomNowPlaying {
             background_argb: 0xFF16_171B,
             padding: None,
             max_width: 720,
+            align: None,
+            vertical: None,
         }
     }
 }
@@ -688,6 +765,7 @@ impl CustomNowPlaying {
         for b in &mut self.blocks {
             b.gap_above = b.gap_above.clamp(0, 120);
             b.max_lines = b.max_lines.clamp(1, 4);
+            b.width = b.width.map(|w| w.clamp(30, 100));
         }
         for &b in NowPlayingBlock::ALL {
             if !b.repeatable() && !unique.contains(&b) {
@@ -706,6 +784,18 @@ impl CustomNowPlaying {
             .enumerate()
             .filter(|(_, b)| b.shown)
             .collect()
+    }
+
+    /// The blocks drawn, top to bottom, each row the blocks set beside the one above them; most rows hold one.
+    pub fn rows(&self) -> Vec<Vec<(usize, &BlockItem)>> {
+        let mut rows: Vec<Vec<(usize, &BlockItem)>> = Vec::new();
+        for (i, b) in self.placed() {
+            match rows.last_mut() {
+                Some(row) if b.beside => row.push((i, b)),
+                _ => rows.push(vec![(i, b)]),
+            }
+        }
+        rows
     }
 
     pub fn hidden(&self) -> Vec<(usize, &BlockItem)> {
@@ -867,6 +957,37 @@ impl CustomNowPlaying {
                 ]),
             },
             Preset {
+                name: "Side by side",
+                about: "A small cover with the song and the controls beside it, lined up on the left",
+                value: CustomNowPlaying {
+                    align: Some(BlockAlign::Start),
+                    vertical: Some(VerticalPlace::Top),
+                    ..Self::of(vec![
+                        BlockItem {
+                            size: PartSize::Small,
+                            ..b(Cover)
+                        },
+                        BlockItem {
+                            beside: true,
+                            ..b(Title)
+                        },
+                        BlockItem {
+                            gap_above: 16,
+                            ..b(Seekbar)
+                        },
+                        b(Controls),
+                        BlockItem {
+                            beside: true,
+                            ..b(Like)
+                        },
+                        BlockItem {
+                            gap_above: 16,
+                            ..b(Queue)
+                        },
+                    ])
+                },
+            },
+            Preset {
                 name: "Everything",
                 about: "Every block there is",
                 value: Self::of(vec![
@@ -907,6 +1028,16 @@ pub fn spacer_height(size: PartSize) -> Option<f32> {
         PartSize::Small => Some(12.0),
         PartSize::Medium => Some(24.0),
         PartSize::Large => Some(48.0),
+        PartSize::Huge => None,
+    }
+}
+
+/// The room a Seek bar part takes at `size`; None for one that takes what room is left.
+pub fn seek_width(size: PartSize) -> Option<f32> {
+    match size {
+        PartSize::Small => Some(120.0),
+        PartSize::Medium => Some(200.0),
+        PartSize::Large => Some(320.0),
         PartSize::Huge => None,
     }
 }
@@ -1112,11 +1243,35 @@ fn shown_when<T>(mut option: EditorOption<T>, shown_for: fn(&T) -> bool) -> Edit
     option
 }
 
+/// One of `E`, or none for `own`: the app's own, or the whole's.
+fn optional_choice<T: 'static, E: Choice + PartialEq + 'static>(
+    name: &'static str,
+    key: &'static str,
+    own: &'static str,
+    get: fn(&T) -> Option<E>,
+    set: fn(&mut T, Option<E>),
+) -> EditorOption<T> {
+    let mut labels = vec![own.to_string()];
+    labels.extend(E::ALL.iter().map(|e| e.label().to_string()));
+    EditorOption {
+        name,
+        key,
+        shown_for: always,
+        kind: OptionKind::Choice {
+            labels,
+            get: Box::new(move |t| {
+                get(t).map_or(0, |e| E::ALL.iter().position(|&x| x == e).unwrap_or(0) + 1)
+            }),
+            set: Box::new(move |t, i| set(t, if i == 0 { None } else { Some(E::ALL[i - 1]) })),
+        },
+    }
+}
+
 /// What the inspector offers for the bar part `element`.
 pub fn bar_part_options(element: BarElement) -> Vec<EditorOption<BarItem>> {
     let mut out = Vec::new();
     if element != BarElement::Divider {
-        let label: fn(PartSize) -> String = if element == BarElement::Spacer {
+        let label: fn(PartSize) -> String = if matches!(element, BarElement::Spacer | BarElement::Seek) {
             |s| {
                 if s == PartSize::Huge {
                     "Fill the gap".into()
@@ -1188,6 +1343,13 @@ pub fn bar_part_options(element: BarElement) -> Vec<EditorOption<BarItem>> {
             |i: &BarItem| i.play,
             |i, v| i.play = v,
             plain,
+        )),
+        BarElement::Seek => out.push(toggle(
+            "Times after it",
+            "timesAfter",
+            "Both times together after the bar, as a toolbar has them; off, one at each end.",
+            |i: &BarItem| i.times_after,
+            |i, v| i.times_after = v,
         )),
         _ => {}
     }
@@ -1291,7 +1453,7 @@ pub fn block_options(block: NowPlayingBlock) -> Vec<EditorOption<BlockItem>> {
     let mut out = Vec::new();
     if matches!(
         block,
-        Cover | Title | Controls | Lyrics | UpNext | Visualiser | Info | Queue | Spacer
+        Cover | Title | Controls | Lyrics | UpNext | Visualiser | Info | Queue | Spacer | Like
     ) {
         let label: fn(PartSize) -> String = match block {
             Spacer => |s| {
@@ -1312,29 +1474,34 @@ pub fn block_options(block: NowPlayingBlock) -> Vec<EditorOption<BlockItem>> {
             label,
         ));
     }
-    if matches!(block, Cover | Title | Artist | Info | UpNext) {
-        let mut labels = vec!["The app's own".to_string()];
-        labels.extend(BlockAlign::ALL.iter().map(|a| a.label().to_string()));
-        out.push(EditorOption {
-            name: "Lined up",
-            key: "align",
-            shown_for: always,
-            kind: OptionKind::Choice {
-                labels,
-                get: Box::new(|b: &BlockItem| {
-                    b.align.map_or(0, |a| {
-                        BlockAlign::ALL.iter().position(|&x| x == a).unwrap_or(0) + 1
-                    })
-                }),
-                set: Box::new(|b, i| {
-                    b.align = if i == 0 {
-                        None
-                    } else {
-                        Some(BlockAlign::ALL[i - 1])
-                    }
-                }),
-            },
-        });
+    if block != Spacer {
+        out.push(optional_choice(
+            "Lined up",
+            "align",
+            "As the whole is",
+            |b: &BlockItem| b.align,
+            |b, v| b.align = v,
+        ));
+    }
+    if matches!(
+        block,
+        Seekbar | Visualiser | Volume | Queue | Lyrics | Tools | UpNext
+    ) {
+        let mut width = with_auto(
+            number(
+                "Width",
+                "width",
+                (30, 100),
+                |b: &BlockItem| b.width,
+                |b, v| b.width = v,
+            ),
+            "The app's own",
+            80,
+        );
+        if let OptionKind::Number { unit, .. } = &mut width.kind {
+            *unit = "%";
+        }
+        out.push(width);
     }
     if block != Spacer {
         out.push(number(
@@ -1344,10 +1511,17 @@ pub fn block_options(block: NowPlayingBlock) -> Vec<EditorOption<BlockItem>> {
             |b: &BlockItem| Some(b.gap_above),
             |b, v| b.gap_above = v.unwrap_or(0),
         ));
+        out.push(toggle(
+            "Next to the one above",
+            "beside",
+            "In one row with the block above it, rather than under it.",
+            |b: &BlockItem| b.beside,
+            |b, v| b.beside = v,
+        ));
     }
     if matches!(
         block,
-        Title | Seekbar | Controls | Info | UpNext | Visualiser | Queue | Volume
+        Title | Seekbar | Controls | Info | UpNext | Visualiser | Queue | Volume | Like
     ) {
         out.push(choice(
             "Colour",
@@ -1442,6 +1616,20 @@ pub fn now_playing_options() -> Vec<EditorOption<CustomNowPlaying>> {
             (360, 1600),
             |n: &N| Some(n.max_width),
             |n, v| n.max_width = v.unwrap_or(720),
+        ),
+        optional_choice(
+            "Line everything up",
+            "align",
+            "The app's own",
+            |n: &N| n.align,
+            |n, v| n.align = v,
+        ),
+        optional_choice(
+            "Up and down",
+            "vertical",
+            "The app's own",
+            |n: &N| n.vertical,
+            |n, v| n.vertical = v,
         ),
     ]
 }
@@ -1612,6 +1800,33 @@ mod tests {
         );
         let json = serde_json::to_string(&np).unwrap();
         assert!(json.contains("\"gapAbove\":24") && json.contains("\"UP_NEXT\""));
+    }
+
+    #[test]
+    fn blocks_beside_share_a_row_and_new_parts_start_put_away() {
+        use NowPlayingBlock::*;
+        let np = CustomNowPlaying {
+            blocks: vec![
+                BlockItem { beside: true, ..BlockItem::new(Title) },
+                BlockItem::new(Cover),
+                BlockItem { beside: true, width: Some(5), ..BlockItem::new(Controls) },
+                BlockItem::new(Seekbar),
+            ],
+            ..Default::default()
+        }
+        .normalised();
+        let rows: Vec<Vec<_>> = np.rows().iter().map(|r| r.iter().map(|(_, b)| b.block).collect()).collect();
+        assert_eq!(rows, vec![vec![Title], vec![Cover, Controls], vec![Seekbar]]);
+        assert_eq!(np.blocks[2].width, Some(30));
+        let bar = CustomPlayerBar::default().normalised();
+        for e in [BarElement::Seek, BarElement::Stop, BarElement::Back10, BarElement::Forward10] {
+            assert!(!bar.items.iter().find(|i| i.element == e).unwrap().shown);
+        }
+        let json = serde_json::to_string(&bar).unwrap();
+        assert!(json.contains("\"BACK_10\"") && json.contains("\"timesAfter\":true"));
+        let low = CustomPlayerBar { height: CustomPlayerBar::LOWEST, ..bar.clone() };
+        let title = BarItem::new(BarElement::Title, BarZone::Start);
+        assert!(!low.two_line_title(&title) && bar.two_line_title(&title));
     }
 
     #[test]
