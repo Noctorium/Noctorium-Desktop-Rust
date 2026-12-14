@@ -329,6 +329,15 @@ choice!(
 );
 
 choice!(
+    /// Noctorium's own icon: the window's, the taskbar's, the tray's and the mark inside.
+    AppIconStyle {
+        #[default]
+        New => ("New", "The purple drawing with the headphones."),
+        Classic => ("Classic", "The winged picture Noctorium had before."),
+    }
+);
+
+choice!(
     TextSize {
         Small => ("Small", ""),
         #[default]
@@ -707,6 +716,8 @@ pub struct Looks {
     pub surface: SurfaceStyle,
     pub visualiser: VisualiserStyle,
     pub badges: ServiceBadgeStyle,
+    /// Noctorium's own icon.
+    pub app_icon: AppIconStyle,
     /// Pages fading in, a new song's name rising into place, the light easing; off makes every change instant.
     pub animations: bool,
     pub text_size: TextSize,
@@ -792,6 +803,7 @@ impl Default for Looks {
             surface: SurfaceStyle::default(),
             visualiser: VisualiserStyle::default(),
             badges: ServiceBadgeStyle::default(),
+            app_icon: AppIconStyle::default(),
             animations: true,
             text_size: TextSize::default(),
             card_size: CardSize::default(),

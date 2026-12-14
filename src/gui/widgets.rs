@@ -9,14 +9,28 @@ use eframe::egui::{
     StrokeKind, Ui, UiBuilder, Vec2,
 };
 
-/// Noctorium's mark, the same picture the Kotlin desktop and the phone carry.
+/// Noctorium's mark, the same picture the Kotlin desktop and the phone carry: the new one, and the classic one.
 pub const MARK_PNG: &[u8] = include_bytes!("../../assets/noctorium-mark.png");
+pub const CLASSIC_MARK_PNG: &[u8] = include_bytes!("../../assets/noctorium-mark-classic.png");
+
+/// Whether the App icon setting is the classic picture, set each frame from the settings.
+pub static CLASSIC_ICON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The mark in the App icon setting's picture.
+pub fn mark_image() -> egui::Image<'static> {
+    if CLASSIC_ICON.load(std::sync::atomic::Ordering::Relaxed) {
+        egui::Image::from_bytes("bytes://noctorium-mark-classic.png", CLASSIC_MARK_PNG)
+    } else {
+        egui::Image::from_bytes("bytes://noctorium-mark.png", MARK_PNG)
+    }
+}
 
 /// The mark at `side` pixels with its rounded corners cut out, as the Kotlin desktop's `AppIcon` draws it:
 /// halved step by step on the way down so the fine artwork averages rather than speckles, then clipped to a
 /// rounded square whose corners are truly transparent.
 pub fn mark_rgba(side: u32) -> Vec<u8> {
-    let Ok(decoded) = image::load_from_memory(MARK_PNG) else { return vec![0; (side * side * 4) as usize] };
+    let classic = CLASSIC_ICON.load(std::sync::atomic::Ordering::Relaxed);
+    let Ok(decoded) = image::load_from_memory(if classic { CLASSIC_MARK_PNG } else { MARK_PNG }) else { return vec![0; (side * side * 4) as usize] };
     let mut current = decoded.to_rgba8();
     while current.width() / 2 > side {
         let half = current.width() / 2;
@@ -41,14 +55,16 @@ pub fn mark_rgba(side: u32) -> Vec<u8> {
 /// The window's icon, for the title bar, the taskbar, Alt+Tab and the tray.
 pub fn app_icon() -> egui::IconData {
     static ICON: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    static CLASSIC: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let side = 256u32;
-    egui::IconData { rgba: ICON.get_or_init(|| mark_rgba(side)).clone(), width: side, height: side }
+    let kept = if CLASSIC_ICON.load(std::sync::atomic::Ordering::Relaxed) { &CLASSIC } else { &ICON };
+    egui::IconData { rgba: kept.get_or_init(|| mark_rgba(side)).clone(), width: side, height: side }
 }
 
 /// The mark drawn in the window, beside the name.
 pub fn mark(ui: &mut Ui, side: f32) -> egui::Response {
     ui.add(
-        egui::Image::from_bytes("bytes://noctorium-mark.png", MARK_PNG)
+        mark_image()
             .fit_to_exact_size(Vec2::splat(side))
             .corner_radius((side * 12.0 / 36.0) as u8),
     )

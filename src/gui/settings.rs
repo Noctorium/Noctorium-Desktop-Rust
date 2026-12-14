@@ -1105,6 +1105,7 @@ fn theme_page(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
             changed |= choices(ui, &palette, "Corners", &mut looks.corners);
             changed |= choices(ui, &palette, "Icons", &mut looks.icons);
             changed |= choices(ui, &palette, "Service badge style", &mut looks.badges);
+            changed |= choices(ui, &palette, "App icon", &mut looks.app_icon);
             changed
         });
     });

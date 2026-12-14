@@ -5549,6 +5549,15 @@ impl eframe::App for App {
             self.settings.looks.badges == crate::looks::ServiceBadgeStyle::Marks,
             std::sync::atomic::Ordering::Relaxed,
         );
+        // The App icon setting: the mark inside reads CLASSIC_ICON as it draws; the window and the tray are told on a change.
+        let classic = self.settings.looks.app_icon == crate::looks::AppIconStyle::Classic;
+        if widgets::CLASSIC_ICON.swap(classic, std::sync::atomic::Ordering::Relaxed) != classic {
+            let icon = widgets::app_icon();
+            if let Some(tray) = &self.tray {
+                tray.set_icon(icon.rgba.clone(), icon.width);
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(icon))));
+        }
         icons::set_icon_set(self.settings.looks.icons);
         icons::set_buttons(self.settings.looks.like_icon, self.settings.looks.button_shape);
         widgets::set_browsing(&self.settings.looks);

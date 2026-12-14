@@ -579,7 +579,7 @@ fn taskbar(ui: &mut egui::Ui, app: &App, full: Rect, bar: &Bar, actions: &mut Ve
 pub(super) fn start_mark(ui: &egui::Ui, start: Rect) {
     let side = 20.0;
     let at = Rect::from_min_size(pos2(start.left() + 10.0, start.center().y - side / 2.0), Vec2::splat(side));
-    egui::Image::from_bytes("bytes://noctorium-mark.png", widgets::MARK_PNG).corner_radius(5).paint_at(ui, at);
+    widgets::mark_image().corner_radius(5).paint_at(ui, at);
 }
 
 /// Toolbar: a row of flat buttons as a desktop music player has them; the second has more of them, and play

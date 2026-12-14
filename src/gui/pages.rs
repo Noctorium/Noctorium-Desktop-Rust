@@ -3261,7 +3261,7 @@ pub fn skin_title_bar(app: &App, ctx: &egui::Context) {
                 theme::gradient(&painter, band, theme::rgb(w.title), theme::rgb(w.title_end), true);
                 glyph_colour = theme::rgb(w.text);
                 painter.text(band.left_center() + vec2(24.0, 0.0), egui::Align2::LEFT_CENTER, &title_text, theme::bold(12.5), theme::rgb(w.title_text));
-                egui::Image::from_bytes("bytes://noctorium-mark.png", widgets::MARK_PNG).paint_at(ui, egui::Rect::from_min_size(band.left_center() + vec2(3.0, -8.0), egui::Vec2::splat(16.0)));
+                widgets::mark_image().paint_at(ui, egui::Rect::from_min_size(band.left_center() + vec2(3.0, -8.0), egui::Vec2::splat(16.0)));
             } else {
                 let top = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.top() + 6.0));
                 let middle = egui::Rect::from_min_max(top.left_bottom(), egui::pos2(rect.right(), rect.bottom() - 4.0));
@@ -3272,7 +3272,7 @@ pub fn skin_title_bar(app: &App, ctx: &egui::Context) {
                 glyph_colour = egui::Color32::WHITE;
                 painter.text(rect.left_center() + vec2(31.0, 1.0), egui::Align2::LEFT_CENTER, &title_text, theme::bold(13.5), egui::Color32::from_black_alpha(90));
                 painter.text(rect.left_center() + vec2(30.0, 0.0), egui::Align2::LEFT_CENTER, &title_text, theme::bold(13.5), theme::rgb(theme::xp::TITLE_TEXT));
-                egui::Image::from_bytes("bytes://noctorium-mark.png", widgets::MARK_PNG).corner_radius(4).paint_at(ui, egui::Rect::from_min_size(rect.left_center() + vec2(7.0, -9.0), egui::Vec2::splat(18.0)));
+                widgets::mark_image().corner_radius(4).paint_at(ui, egui::Rect::from_min_size(rect.left_center() + vec2(7.0, -9.0), egui::Vec2::splat(18.0)));
             }
             // The caption buttons, right to left: close, maximise, minimise.
             let size = if xp { vec2(21.0, 21.0) } else { vec2(16.0, 14.0) };

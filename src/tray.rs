@@ -71,6 +71,13 @@ impl Tray {
         Some(Tray { icon, play })
     }
 
+    /// The App icon setting's picture in the tray.
+    pub fn set_icon(&self, rgba: Vec<u8>, side: u32) {
+        if let Ok(image) = tray_icon::Icon::from_rgba(rgba, side, side) {
+            let _ = self.icon.set_icon(Some(image));
+        }
+    }
+
     /// The song playing, in the tooltip, and the menu's first word matching what a click would do.
     pub fn show(&self, song: Option<&str>, playing: bool) {
         // Windows cuts a tray tooltip off at 127 characters; it is shortened here, where the cut is seen.
