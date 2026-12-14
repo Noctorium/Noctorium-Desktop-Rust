@@ -100,4 +100,6 @@ impl Tray {
     }
 
     pub fn show(&self, _song: Option<&str>, _playing: bool) {}
+
+    pub fn set_icon(&self, _rgba: Vec<u8>, _side: u32) {}
 }
