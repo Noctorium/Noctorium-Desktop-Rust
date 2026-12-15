@@ -325,6 +325,63 @@ pub struct Library {
     pub recent: Vec<Track>,
     /// Playlists on the services, followed by their links.
     pub followed: Vec<Playlist>,
+    /// When each playlist was last played from, and which are pinned: the Library's order.
+    pub order: LibraryOrder,
+}
+
+/// The Library's order, kept apart from the playlists. Keys are `local:<id>` and `remote:<link>`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LibraryOrder {
+    /// Milliseconds since 1970 of the last play from each playlist; the 200 latest are kept.
+    pub played_at: std::collections::HashMap<String, u64>,
+    /// Pinned to the top, in the order pinned.
+    pub pinned: Vec<String>,
+}
+
+impl LibraryOrder {
+    /// [items] pinned first, in pin order; then the latest played; the rest as they came.
+    pub fn sorted<'a, T>(&self, items: &'a [T], key: impl Fn(&T) -> String) -> Vec<&'a T> {
+        let mut out: Vec<&T> = items.iter().collect();
+        out.sort_by_key(|item| {
+            let k = key(item);
+            let pin = self.pinned.iter().position(|p| *p == k).unwrap_or(usize::MAX);
+            (pin, std::cmp::Reverse(self.played_at.get(&k).copied().unwrap_or(0)))
+        });
+        out
+    }
+
+    pub fn mark_played(&mut self, key: String, now_millis: u64) {
+        self.played_at.insert(key, now_millis);
+        if self.played_at.len() > 200 {
+            let mut times: Vec<u64> = self.played_at.values().copied().collect();
+            times.sort_unstable_by(|a, b| b.cmp(a));
+            let cut = times[199];
+            self.played_at.retain(|_, at| *at >= cut);
+        }
+    }
+
+    pub fn toggle_pin(&mut self, key: &str) {
+        if let Some(at) = self.pinned.iter().position(|p| p == key) {
+            self.pinned.remove(at);
+        } else {
+            self.pinned.push(key.to_string());
+        }
+    }
+
+    pub fn is_pinned(&self, key: &str) -> bool {
+        self.pinned.iter().any(|p| p == key)
+    }
+}
+
+/// How the Library's order knows a playlist kept here.
+pub fn local_key(id: &str) -> String {
+    format!("local:{id}")
+}
+
+/// How the Library's order knows a followed playlist, by its link.
+pub fn remote_key(url: &str) -> String {
+    format!("remote:{url}")
 }
 
 impl Library {
@@ -355,6 +412,16 @@ impl Library {
     pub fn playlist_mut(&mut self, id: &str) -> Option<&mut LocalPlaylist> {
         self.playlists.iter_mut().find(|p| p.id == id)
     }
+
+    /// The playlists kept here, in the Library's order.
+    pub fn ordered_playlists(&self) -> Vec<&LocalPlaylist> {
+        self.order.sorted(&self.playlists, |p| local_key(&p.id))
+    }
+
+    /// The followed playlists, in the Library's order.
+    pub fn ordered_followed(&self) -> Vec<&Playlist> {
+        self.order.sorted(&self.followed, |p| p.source_url.as_deref().map(remote_key).unwrap_or_default())
+    }
 }
 
 pub fn load_settings(places: &Places) -> Settings {
@@ -376,7 +443,12 @@ pub fn load_library(places: &Places) -> Library {
         liked: read_tracks(places.file("liked.json")),
         recent: read_tracks(places.file("recent.json")),
         followed: read_json(places.file("followed.json")).unwrap_or_default(),
+        order: read_json(places.file("library-order.json")).unwrap_or_default(),
     }
+}
+
+pub fn save_order(places: &Places, library: &Library) {
+    write_json(places.file("library-order.json"), &library.order);
 }
 
 pub fn save_playlists(places: &Places, library: &Library) {
@@ -558,6 +630,21 @@ pub fn now_seconds() -> i64 {
 mod tests {
     use super::*;
     use crate::domain::ProviderType;
+
+    #[test]
+    fn the_library_order_is_pins_then_the_latest_played_then_the_rest() {
+        let mut order = LibraryOrder::default();
+        for (key, at) in [("e", 20), ("c", 10), ("b", 99)] {
+            order.mark_played(key.to_string(), at);
+        }
+        order.toggle_pin("d");
+        order.toggle_pin("b");
+        let items = ["a", "b", "c", "d", "e"];
+        let sorted: Vec<&str> = order.sorted(&items, |k| k.to_string()).into_iter().copied().collect();
+        assert_eq!(sorted, ["d", "b", "e", "c", "a"]);
+        order.toggle_pin("d");
+        assert!(!order.is_pinned("d"));
+    }
 
     fn temp_places(name: &str) -> Places {
         let root = std::env::temp_dir().join(format!("noctorium-rust-test-{name}-{}", std::process::id()));

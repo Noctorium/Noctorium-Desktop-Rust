@@ -52,13 +52,26 @@ pub fn mark_rgba(side: u32) -> Vec<u8> {
     out.into_raw()
 }
 
+/// The new icon for the window, the taskbar, Alt+Tab and the tray, drawn sharp at its own small size by the icon
+/// generator: shrunk from the big mark by Windows, the drawing's thin lines blurred.
+pub const WINDOW_PNG: &[u8] = include_bytes!("../../assets/noctorium-window.png");
+
 /// The window's icon, for the title bar, the taskbar, Alt+Tab and the tray.
 pub fn app_icon() -> egui::IconData {
-    static ICON: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    static ICON: std::sync::OnceLock<egui::IconData> = std::sync::OnceLock::new();
     static CLASSIC: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    let side = 256u32;
-    let kept = if CLASSIC_ICON.load(std::sync::atomic::Ordering::Relaxed) { &CLASSIC } else { &ICON };
-    egui::IconData { rgba: kept.get_or_init(|| mark_rgba(side)).clone(), width: side, height: side }
+    if CLASSIC_ICON.load(std::sync::atomic::Ordering::Relaxed) {
+        let side = 256u32;
+        return egui::IconData { rgba: CLASSIC.get_or_init(|| mark_rgba(side)).clone(), width: side, height: side };
+    }
+    ICON.get_or_init(|| match image::load_from_memory(WINDOW_PNG) {
+        Ok(decoded) => {
+            let rgba = decoded.to_rgba8();
+            egui::IconData { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() }
+        }
+        Err(_) => egui::IconData { rgba: mark_rgba(256), width: 256, height: 256 },
+    })
+    .clone()
 }
 
 /// The mark drawn in the window, beside the name.

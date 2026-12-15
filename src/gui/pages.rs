@@ -81,14 +81,14 @@ pub fn rail(app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
                 if widgets::nav_playlist(ui, &palette, liked_art, &format!("♥ Liked songs · {}", app.library.liked.len()), *page == Page::Liked).clicked() {
                     actions.push(Action::Open(Page::Liked));
                 }
-                for playlist in &app.library.playlists {
+                for playlist in app.library.ordered_playlists() {
                     let art = playlist.tracks.first().and_then(|t| t.artwork_url.as_deref());
                     let selected = *page == Page::Playlist(playlist.id.clone());
                     if widgets::nav_playlist(ui, &palette, art, &playlist.title, selected).clicked() {
                         actions.push(Action::Open(Page::Playlist(playlist.id.clone())));
                     }
                 }
-                for playlist in &app.library.followed {
+                for playlist in app.library.ordered_followed() {
                     let Some(url) = &playlist.source_url else { continue };
                     let selected = *page == Page::Remote(url.clone());
                     if widgets::nav_playlist(ui, &palette, playlist.artwork_url.as_deref(), &playlist.title, selected).clicked() {
@@ -1078,13 +1078,17 @@ fn library(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<
     } else {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
-            for playlist in &app.library.playlists {
+            for playlist in app.library.ordered_playlists() {
                 let art = playlist.tracks.first().and_then(|t| t.artwork_url.as_deref());
                 let count = if playlist.smart.is_some() { "Smart playlist".to_string() } else { format!("{} songs", playlist.tracks.len()) };
-                let subtitle = format!("{}{count}", if playlist.synced { "☁ " } else { "" });
-                if card(ui, &palette, art, &playlist.title, &subtitle).clicked() {
+                let key = crate::store::local_key(&playlist.id);
+                let pinned = app.library.order.is_pinned(&key);
+                let subtitle = format!("{}{}{count}", if pinned { "Pinned · " } else { "" }, if playlist.synced { "☁ " } else { "" });
+                let response = card(ui, &palette, art, &playlist.title, &subtitle);
+                if response.clicked() {
                     actions.push(Action::Open(Page::Playlist(playlist.id.clone())));
                 }
+                pin_menu(&response, key, pinned, actions);
             }
         });
     }
@@ -1105,15 +1109,30 @@ fn library(ui: &mut egui::Ui, app: &App, inputs: &mut Inputs, actions: &mut Vec<
     if !app.library.followed.is_empty() {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
-            for playlist in &app.library.followed {
+            for playlist in app.library.ordered_followed() {
                 let Some(url) = &playlist.source_url else { continue };
-                let subtitle = playlist.owner_name.clone().unwrap_or_else(|| playlist.provider.display_name().to_string());
-                if card(ui, &palette, playlist.artwork_url.as_deref(), &playlist.title, &subtitle).clicked() {
+                let key = crate::store::remote_key(url);
+                let pinned = app.library.order.is_pinned(&key);
+                let owner = playlist.owner_name.clone().unwrap_or_else(|| playlist.provider.display_name().to_string());
+                let subtitle = if pinned { format!("Pinned · {owner}") } else { owner };
+                let response = card(ui, &palette, playlist.artwork_url.as_deref(), &playlist.title, &subtitle);
+                if response.clicked() {
                     actions.push(Action::Open(Page::Remote(url.clone())));
                 }
+                pin_menu(&response, key, pinned, actions);
             }
         });
     }
+}
+
+/// Right-click on a playlist's card: pin it to the top of the Library, or unpin it.
+fn pin_menu(response: &egui::Response, key: String, pinned: bool, actions: &mut Vec<Action>) {
+    response.context_menu(|ui| {
+        if ui.button(if pinned { "Unpin" } else { "Pin to the top" }).clicked() {
+            actions.push(Action::TogglePin(key));
+            ui.close();
+        }
+    });
 }
 
 fn header(ui: &mut egui::Ui, app: &App, artwork: Option<&str>, kind: &str, title: &str, detail: &str) {

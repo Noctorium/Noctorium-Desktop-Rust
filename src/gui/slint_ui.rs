@@ -331,10 +331,11 @@ impl Ui {
         app.library.liked.first().map(|t| t.queue_key()).hash(&mut h);
         app.library.recent.len().hash(&mut h);
         app.library.recent.first().map(|t| t.queue_key()).hash(&mut h);
-        for p in &app.library.playlists {
+        // In the Library's order, so a pin or a play draws it again.
+        for p in app.library.ordered_playlists() {
             (&p.id, &p.title, p.tracks.len()).hash(&mut h);
         }
-        for p in &app.library.followed {
+        for p in app.library.ordered_followed() {
             (&p.title, &p.source_url).hash(&mut h);
         }
         for row in &app.home {
@@ -427,10 +428,10 @@ impl Ui {
         let playlists: Vec<(String, Option<String>, String)> = self
             .app
             .library
-            .playlists
-            .iter()
+            .ordered_playlists()
+            .into_iter()
             .map(|p| (p.title.clone(), p.tracks.first().and_then(|t| t.artwork_url.clone()), format!("playlist:{}", p.id)))
-            .chain(self.app.library.followed.iter().filter_map(|p| Some((p.title.clone(), p.artwork_url.clone(), format!("remote:{}", p.source_url.as_ref()?)))))
+            .chain(self.app.library.ordered_followed().into_iter().filter_map(|p| Some((p.title.clone(), p.artwork_url.clone(), format!("remote:{}", p.source_url.as_ref()?)))))
             .collect();
         for (title, art, page) in playlists {
             items.push(self.library_item(&title, "", art, page));

@@ -192,6 +192,8 @@ pub enum Action {
     Back,
     Search,
     OpenLink(String),
+    /// Pins a playlist to the top of the Library, or unpins it, by its key in [`store::LibraryOrder`].
+    TogglePin(String),
     /// An artist's page on their service, as their songs: see [`crate::artists`].
     OpenArtist(crate::artists::ArtistRef),
     Follow(Playlist),
@@ -2106,6 +2108,17 @@ impl App {
         }
     }
 
+    /// Moves the playlist whose page is open up the Library: a song played from its page is played from it.
+    fn mark_page_played(&mut self) {
+        let key = match &self.page {
+            Page::Playlist(id) => store::local_key(id),
+            Page::Remote(url) => store::remote_key(url),
+            _ => return,
+        };
+        self.library.order.mark_played(key, crate::together::now_ms().max(0) as u64);
+        store::save_order(&self.places, &self.library);
+    }
+
     fn play_tracks(&mut self, tracks: Vec<Track>, index: usize) {
         if tracks.is_empty() {
             return;
@@ -3722,11 +3735,19 @@ impl App {
             Action::LeaveRoom => self.leave_room(),
             Action::RoomForEveryone(on) => self.room_act(serde_json::json!({ "type": "everyone", "on": on })),
             Action::RoomParty(on) => self.room_act(serde_json::json!({ "type": "party", "on": on })),
-            Action::PlayList { tracks, index } => self.play_tracks(tracks, index),
+            Action::PlayList { tracks, index } => {
+                self.mark_page_played();
+                self.play_tracks(tracks, index)
+            }
+            Action::TogglePin(key) => {
+                self.library.order.toggle_pin(&key);
+                store::save_order(&self.places, &self.library);
+            }
             Action::PlayShuffled(tracks) => {
                 if tracks.is_empty() {
                     return;
                 }
+                self.mark_page_played();
                 let start = rand::random_range(0..tracks.len());
                 self.queue.play_queue(tracks, start);
                 self.queue.set_shuffle(true);
