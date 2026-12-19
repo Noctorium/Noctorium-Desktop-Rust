@@ -139,6 +139,21 @@ pub fn track_in(wire: &Value) -> Option<Track> {
     serde_json::from_value(wire.clone()).ok()
 }
 
+/// A list of songs as Noctorium sends one, less any from a service this window does not know.
+pub fn tracks_in(list: &Value) -> Vec<Track> {
+    list.as_array().map(|all| all.iter().filter_map(track_in).collect()).unwrap_or_default()
+}
+
+/// A playlist as Noctorium sends one; its songs, when it carries them, as [`tracks_in`] reads them.
+pub fn playlist_in(wire: &Value) -> Option<crate::domain::Playlist> {
+    let mut fields = wire.as_object()?.clone();
+    let tracks = fields.remove("tracks");
+    fields.retain(|_, v| !v.is_null());
+    let mut playlist: crate::domain::Playlist = serde_json::from_value(Value::Object(fields)).ok()?;
+    playlist.tracks = tracks.map(|t| tracks_in(&t)).unwrap_or_default();
+    Some(playlist)
+}
+
 /// The page's `playback` part, as the window reads its own player's state, and the song it is about.
 pub fn playback_in(part: &Value) -> (crate::mpv::PlaybackState, Option<Track>, Option<f32>, bool) {
     use crate::mpv::Status;
@@ -193,6 +208,19 @@ mod tests {
     }
 
     #[test]
+    fn a_playlist_reads_with_what_it_carries() {
+        let song = json!({ "provider": "SOUNDCLOUD", "id": "1", "title": "S", "artists": [], "sourceUrl": "https://soundcloud.com/a/s" });
+        let wire = json!({
+            "key": "SOUNDCLOUD:p", "id": "p", "title": "Mix", "provider": "SOUNDCLOUD", "ownerName": null, "trackCount": 2,
+            "editable": false, "sourceUrl": "https://soundcloud.com/a/sets/mix", "tracks": [song, { "provider": "SOMEWHERE_NEW", "id": "x" }]
+        });
+        let playlist = playlist_in(&wire).expect("a playlist");
+        assert_eq!((playlist.title.as_str(), playlist.track_count, playlist.tracks.len()), ("Mix", Some(2), 1));
+        assert!(playlist_in(&json!({ "id": "p", "title": "No tracks", "provider": "YOUTUBE_MUSIC", "tracks": null })).is_some_and(|p| p.tracks.is_empty()));
+        assert!(playlist_in(&Value::Null).is_none());
+    }
+
+    #[test]
     fn playback_reads_as_the_players_own() {
         let (state, track, volume, muted) = playback_in(&json!({ "status": "playing", "positionMs": 5, "durationMs": 9, "volume": 0.5, "muted": true }));
         assert_eq!(state.status, crate::mpv::Status::Playing);
@@ -219,6 +247,24 @@ mod tests {
         while next() == Some(before) {}
         remote.command(json!({ "type": "mute" }));
         while next() != Some(before) {}
+    }
+
+    /// As [`commands_reach_noctorium`]: a search there answers with songs this window can show.
+    #[test]
+    #[ignore]
+    fn noctorium_searches() {
+        let address = address(std::env::var("NOCTORIUM_ADDRESS").ok()).expect("NOCTORIUM_ADDRESS");
+        let (tell, heard) = channel();
+        let remote = Remote::connect(&address, move |news| {
+            if let News::Part(name, data) = news {
+                if name == "search" && data["query"] == "daft punk" && data["loading"] == false {
+                    let _ = tell.send(tracks_in(&data["tracks"]).len());
+                }
+            }
+        });
+        remote.command(json!({ "type": "search", "query": "daft punk" }));
+        let found = heard.recv_timeout(Duration::from_secs(30)).expect("an answer from Noctorium");
+        assert!(found > 0, "no songs");
     }
 
     #[test]

@@ -864,6 +864,8 @@ pub struct App {
     pub together: Option<crate::together::Rooms>,
     /// Opened by Noctorium as a front-end: what is played goes there, and what plays is shown from there.
     pub noctorium: Option<crate::remote::Remote>,
+    /// Noctorium's playlists by their address, to open there: its keys for them.
+    noctorium_playlists: HashMap<String, String>,
     pub together_view: Option<crate::together::View>,
     pub together_me: i64,
     pub together_live: bool,
@@ -1148,6 +1150,7 @@ impl App {
             people: Default::default(),
             together: None,
             noctorium: None,
+            noctorium_playlists: HashMap::new(),
             together_view: None,
             together_me: 0,
             together_live: false,
@@ -1446,6 +1449,16 @@ impl App {
             self.open_link(text);
             return;
         }
+        // As a front-end, Noctorium searches, bangs and all, and its answer comes back as its `search` part.
+        if self.noctorium.is_some() && self.search_kind == SearchKind::Music {
+            let id = self.fresh_id();
+            self.search = SearchState { id, query: text.clone(), mode: None, results: vec![(ProviderType::YoutubeMusic, None)], playlists: None };
+            if let Some(noctorium) = &self.noctorium {
+                noctorium.command(serde_json::json!({ "type": "search", "query": text }));
+            }
+            self.open(Page::Search);
+            return;
+        }
         let parsed = bangs::parse(&text);
         // A line of the words is YouTube Music's to find, whatever service is chosen.
         let lyrics = self.search_kind == SearchKind::Lyrics;
@@ -1598,6 +1611,11 @@ impl App {
             return;
         }
         if matches!(self.remote.get(url), Some(Loadable::Ready(_)) | Some(Loadable::Loading)) {
+            return;
+        }
+        if let (Some(noctorium), Some(key)) = (&self.noctorium, self.noctorium_playlists.get(url)) {
+            noctorium.command(serde_json::json!({ "type": "openPlaylist", "key": key }));
+            self.remote.insert(url.to_string(), Loadable::Loading);
             return;
         }
         self.remote.insert(url.to_string(), Loadable::Loading);
@@ -2484,6 +2502,7 @@ impl App {
             Action::QueueClear => json!({ "type": "clearQueue" }),
             Action::PlaySuggestion(index) => json!({ "type": "playSuggestion", "index": index }),
             Action::KeepSuggestion(index) => json!({ "type": "keepSuggestion", "index": index }),
+            Action::RefreshHome => json!({ "type": "refreshHome" }),
             // Not carried over yet: see FRONTEND-GAPS.md.
             Action::MoodRadio(_) | Action::PlayStation(_) | Action::StartRadio(_) | Action::FirstMix | Action::StartRoom | Action::JoinRoom(_) => {
                 self.toast("Not in this front end yet. Use it in Noctorium itself.", true);
@@ -2525,8 +2544,66 @@ impl App {
                 };
                 self.queue.suggestions = data["suggestions"].as_array().map(|s| s.iter().filter_map(track_in).collect()).unwrap_or_default();
             }
-            News::Part(..) => {}
-            News::Notice(text, bad) => self.toast(text, bad),
+            News::Part(name, data) if name == "search" => {
+                if self.search_kind != SearchKind::Music {
+                    return;
+                }
+                // Its songs, by service in the order they came, as this window's own search has them.
+                let mut results: Vec<ProviderResults> = Vec::new();
+                for track in crate::remote::tracks_in(&data["tracks"]) {
+                    match results.iter_mut().find(|(p, _)| *p == track.provider) {
+                        Some((_, Some(Ok(list)))) => list.push(track),
+                        _ => results.push((track.provider, Some(Ok(vec![track])))),
+                    }
+                }
+                if results.is_empty() {
+                    let loading = data["loading"].as_bool().unwrap_or(false);
+                    results.push((ProviderType::YoutubeMusic, (!loading).then(|| Ok(vec![]))));
+                }
+                self.search.query = data["query"].as_str().unwrap_or_default().to_string();
+                self.search.results = results;
+            }
+            News::Part(name, data) if name == "home" => {
+                // Noctorium's rows of songs; this window's own, still coming, are not shown.
+                self.home_id += 1;
+                let sections = data["sections"].as_array().cloned().unwrap_or_default();
+                self.home = sections
+                    .iter()
+                    .filter_map(|section| {
+                        let provider: ProviderType = serde_json::from_value(section["provider"].clone()).ok()?;
+                        let tracks = crate::remote::tracks_in(&section["tracks"]);
+                        (!tracks.is_empty()).then(|| HomeRow {
+                            provider,
+                            title: section["title"].as_str().unwrap_or_default().to_string(),
+                            subtitle: section["subtitle"].as_str().unwrap_or_default().to_string(),
+                            tracks: Ok(tracks),
+                        })
+                    })
+                    .map(Some)
+                    .collect();
+            }
+            News::Part(name, data) if name == "library" => {
+                let playlists: Vec<(String, Playlist)> = data["playlists"]
+                    .as_array()
+                    .map(|all| all.iter().filter_map(|w| Some((w["key"].as_str()?.to_string(), crate::remote::playlist_in(w)?))).collect())
+                    .unwrap_or_default();
+                self.noctorium_playlists = playlists.iter().filter_map(|(key, p)| Some((p.source_url.clone()?, key.clone()))).collect();
+                let of = |wanted: &[ProviderType]| playlists.iter().filter(|(_, p)| wanted.contains(&p.provider)).map(|(_, p)| p.clone()).collect::<Vec<_>>();
+                self.service_library.youtube_playlists = of(&[ProviderType::YoutubeMusic, ProviderType::YoutubeVideo]);
+                self.service_library.soundcloud_playlists = of(&[ProviderType::Soundcloud]);
+                // The playlist opened there, for the page waiting on it here.
+                if let Some(open) = crate::remote::playlist_in(&data["open"]).filter(|p| !p.tracks.is_empty()) {
+                    if let Some(url) = open.source_url.clone().filter(|u| matches!(self.remote.get(u), Some(Loadable::Loading))) {
+                        self.remote.insert(url, Loadable::Ready(open));
+                    }
+                } else if let Some(why) = data["openError"].as_str() {
+                    let waiting: Vec<String> = self.noctorium_playlists.keys().filter(|u| matches!(self.remote.get(*u), Some(Loadable::Loading))).cloned().collect();
+                    for url in waiting {
+                        self.remote.insert(url, Loadable::Failed(why.to_string()));
+                    }
+                }
+            }
+            News::Part(..) => {}            News::Notice(text, bad) => self.toast(text, bad),
             News::Lost => {
                 self.engine.mirror(crate::mpv::PlaybackState::default());
                 self.loaded = None;
@@ -3008,7 +3085,7 @@ impl App {
                 self.artist_extras.insert(key, extras);
             }
             Event::Home { id, slot, row } => {
-                if id == self.home_id && slot < self.home.len() {
+                if self.noctorium.is_none() && id == self.home_id && slot < self.home.len() {
                     self.home[slot] = Some(row);
                 }
             }
@@ -3299,6 +3376,7 @@ impl App {
                 }
             }
             Event::ServiceLibrary(piece) => match piece {
+                ServicePiece::YouTubePlaylists(_) | ServicePiece::SoundCloudPlaylists(_) if self.noctorium.is_some() => {}
                 ServicePiece::YouTubePlaylists(p) => self.service_library.youtube_playlists = p,
                 ServicePiece::YouTubeLikes(l) => self.service_library.youtube_likes = Some(l),
                 ServicePiece::SoundCloudPlaylists(p) => self.service_library.soundcloud_playlists = p,

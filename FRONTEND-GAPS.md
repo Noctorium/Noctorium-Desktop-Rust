@@ -14,6 +14,9 @@ still the app on its own, as before.
 - **Playing songs:** from any page (a list, shuffled, play next, add to the queue), song radio, artist radio,
   "not for this radio".
 - **Likes:** sent to Noctorium, which likes the song on its service too. The heart here is this window's own list.
+- **Search** (Music): the words go to Noctorium, bangs and all, and its songs show by service.
+- **Home**: Noctorium's rows of songs, and Refresh asks it for new ones.
+- **Library**: the YouTube and SoundCloud playlists of Noctorium's accounts; opening one opens it there.
 - **Noctorium's notices** show as this window's toasts; a command it turns down says why.
 - **Losing Noctorium:** the bar empties, and the window connects again by itself when Noctorium is back.
 - **Left to Noctorium:** scrobbling, Discord and account presence, Connect's now playing, the sleep timer,
@@ -23,8 +26,9 @@ still the app on its own, as before.
 
 These pages still use this window's own services and storage: they work, but are not Noctorium's.
 
-- **Home, Search, Library, playlists, artist pages:** found by this window's own yt-dlp and sign-ins. What they
-  play goes to Noctorium. Next: the `home`, `search`, `library` and `artist` parts and their commands.
+- **Home's rows of playlists, Jump back in; Search for radio, lyrics, playlists and people; the Library's own
+  playlists, likes and other services; artist pages:** this window's own. What they play goes to Noctorium.
+  Next: Noctorium's `local` playlists, `recent`, `likes` with their songs, and the `artist` part.
 - **Liked songs:** the hearts are this window's list, not Noctorium's `likes` part, which has keys and no songs.
 - **Settings, Services and sign-ins, Downloads, Profile, People, Stats:** this window's own.
 - **Lyrics:** fetched here for the song Noctorium plays.
@@ -38,5 +42,5 @@ These pages still use this window's own services and storage: they work, but are
 
 - `cargo test`: the address rules, the page's connection, songs both ways, playback and messages read.
 - Against a running engine (`noctorium web --here-only --port 7399`): the window showed the engine's queued song,
-  connected again by itself after the engine restarted, and `commands_reach_noctorium` (ignored by default) muted
-  and unmuted it through the same connection.
+  connected again by itself after the engine restarted, and showed the engine's Home rows. `commands_reach_noctorium`
+  and `noctorium_searches` (ignored by default) muted and unmuted it, and searched it, through the same connection.
