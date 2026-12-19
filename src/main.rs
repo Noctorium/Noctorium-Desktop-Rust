@@ -17,6 +17,7 @@ Noctorium for the desktop, written in Rust: YouTube Music, SoundCloud and more, 
   --help      this
 
   NOCTORIUM_UI=slint     the new window, as --ui slint
+  NOCTORIUM_ADDRESS      a front-end of Noctorium, which plays: set by Noctorium's Settings › Front end
   NOCTORIUM_RUST_HOME    keep settings and the library in this folder
   NOCTORIUM_YTDLP_PATH   the yt-dlp to use
   NOCTORIUM_MPV_PATH     the mpv to use

@@ -461,6 +461,8 @@ impl Diagnose {
 
 /// What the threads send back.
 pub enum Event {
+    /// What Noctorium said, as this window is a front-end of it: see [`crate::remote`].
+    Noctorium(crate::remote::News),
     Search { id: u64, provider: ProviderType, result: Result<Vec<Track>, String> },
     Home { id: u64, slot: usize, row: HomeRow },
     /// `note` says what was done on the way: a SoundCloud song SoundCloud would not play, played from YouTube Music.
@@ -860,6 +862,8 @@ pub struct App {
     pub people: crate::people::People,
     /// The room this player is in, with other people, and what is known of it.
     pub together: Option<crate::together::Rooms>,
+    /// Opened by Noctorium as a front-end: what is played goes there, and what plays is shown from there.
+    pub noctorium: Option<crate::remote::Remote>,
     pub together_view: Option<crate::together::View>,
     pub together_me: i64,
     pub together_live: bool,
@@ -1143,6 +1147,7 @@ impl App {
             connect_problem: None,
             people: Default::default(),
             together: None,
+            noctorium: None,
             together_view: None,
             together_me: 0,
             together_live: false,
@@ -1268,7 +1273,22 @@ impl App {
         if app.settings.widgets.enabled {
             app.start_widgets();
         }
-        if app.yt_dlp.path.is_none() || app.mpv.path.is_none() {
+        // Opened by Noctorium: nothing plays here, and the queue is Noctorium's.
+        if let Some(given) = std::env::var_os("NOCTORIUM_ADDRESS") {
+            match crate::remote::address(given.into_string().ok()) {
+                Ok(address) => {
+                    app.engine.mirror(crate::mpv::PlaybackState::default());
+                    app.queue = Queue::default();
+                    let (events, ctx) = (app.events.clone(), app.host.clone());
+                    app.noctorium = Some(crate::remote::Remote::connect(&address, move |news| {
+                        let _ = events.send(Event::Noctorium(news));
+                        ctx.wake();
+                    }));
+                }
+                Err(why) => app.toast(why, true),
+            }
+        }
+        if app.yt_dlp.path.is_none() || (app.noctorium.is_none() && app.mpv.path.is_none()) {
             app.toast("yt-dlp or mpv is missing. Settings › Playback tools can install them.", true);
         }
         app
@@ -2414,6 +2434,106 @@ impl App {
         });
     }
 
+    // ---- as a front-end of Noctorium ---------------------------------------------------------------
+
+    /// What an action is as a front-end: a command to Noctorium, which plays. The action back for what is this
+    /// window's own: its pages, its looks, its library.
+    fn to_noctorium(&mut self, action: Action) -> Option<Action> {
+        use crate::remote::wire_track as wire;
+        use serde_json::json;
+        if self.noctorium.is_none() {
+            return Some(action);
+        }
+        let command = match &action {
+            Action::PlayList { tracks, index } if *index < tracks.len() => {
+                json!({ "type": "play", "track": wire(&tracks[*index]), "list": tracks.iter().map(wire).collect::<Vec<_>>() })
+            }
+            Action::PlayShuffled(tracks) if !tracks.is_empty() => {
+                let mut tracks = tracks.clone();
+                rand::seq::SliceRandom::shuffle(tracks.as_mut_slice(), &mut rand::rng());
+                json!({ "type": "play", "track": wire(&tracks[0]), "list": tracks.iter().map(wire).collect::<Vec<_>>() })
+            }
+            Action::PlayNext(track) => json!({ "type": "playNext", "track": wire(track) }),
+            Action::AddToQueue(track) => json!({ "type": "addToQueue", "track": wire(track) }),
+            Action::AddAllToQueue(tracks) => json!({ "type": "addToQueue", "tracks": tracks.iter().map(wire).collect::<Vec<_>>() }),
+            Action::ToggleLike(track) if !track.provider.is_radio() => {
+                // The heart here at once; the like itself, on the service too, is Noctorium's.
+                let liked = self.library.toggle_like(track);
+                store::save_liked(&self.places, &self.library);
+                self.toast(if liked { "Added to Liked songs" } else { "Removed from Liked songs" }, false);
+                json!({ "type": "like", "track": wire(track) })
+            }
+            Action::StartRadio(track) if !track.provider.is_radio() => json!({ "type": "radio", "track": wire(track) }),
+            Action::ArtistRadio(name) => json!({ "type": "artistRadio", "name": name }),
+            Action::NotForRadio(track) => json!({ "type": "notForRadio", "track": wire(track) }),
+            Action::TogglePlay => json!({ "type": "toggle" }),
+            Action::Next => json!({ "type": "next" }),
+            Action::Previous => json!({ "type": "previous" }),
+            Action::Seek(ms) => json!({ "type": "seek", "positionMs": ms }),
+            Action::SetVolume(volume) => json!({ "type": "volume", "value": volume.clamp(0.0, 1.0) }),
+            Action::ToggleMute => json!({ "type": "mute" }),
+            Action::ToggleShuffle => json!({ "type": "shuffle" }),
+            Action::CycleRepeat => json!({ "type": "repeat" }),
+            Action::Stop => json!({ "type": "stop" }),
+            Action::SetSpeed(speed) => json!({ "type": "speed", "value": speed }),
+            Action::QueueJump(index) => json!({ "type": "jump", "index": index }),
+            Action::QueueRemove(index) => json!({ "type": "removeQueue", "index": index }),
+            Action::QueueMove { from, to } => json!({ "type": "moveQueue", "from": from, "to": to }),
+            Action::QueueShuffleUpcoming => json!({ "type": "shuffleUpcoming" }),
+            Action::QueueClearUpcoming => json!({ "type": "clearUpcoming" }),
+            Action::QueueClear => json!({ "type": "clearQueue" }),
+            Action::PlaySuggestion(index) => json!({ "type": "playSuggestion", "index": index }),
+            Action::KeepSuggestion(index) => json!({ "type": "keepSuggestion", "index": index }),
+            // Not carried over yet: see FRONTEND-GAPS.md.
+            Action::MoodRadio(_) | Action::PlayStation(_) | Action::StartRadio(_) | Action::FirstMix | Action::StartRoom | Action::JoinRoom(_) => {
+                self.toast("Not in this front end yet. Use it in Noctorium itself.", true);
+                return None;
+            }
+            _ => return Some(action),
+        };
+        if let Some(noctorium) = &self.noctorium {
+            noctorium.command(command);
+        }
+        None
+    }
+
+    /// Shows what Noctorium said: what plays, the queue, its notices.
+    fn noctorium_news(&mut self, news: crate::remote::News) {
+        use crate::remote::{News, track_in};
+        match news {
+            News::Part(name, data) if name == "playback" => {
+                let (state, track, volume, muted) = crate::remote::playback_in(&data);
+                self.engine.mirror(state);
+                self.loaded = track;
+                if let Some(volume) = volume {
+                    self.settings.volume = volume;
+                }
+                self.settings.muted = muted;
+            }
+            News::Part(name, data) if name == "queue" => {
+                let wire = data["tracks"].as_array().cloned().unwrap_or_default();
+                let current = data["currentIndex"].as_i64().unwrap_or(-1);
+                // A song from a service this window does not know is left out, and the place counted without it.
+                let kept: Vec<(usize, Track)> = wire.iter().enumerate().filter_map(|(i, w)| track_in(w).map(|t| (i, t))).collect();
+                let index = kept.iter().position(|(i, _)| *i as i64 == current).map_or(-1, |p| p as isize);
+                self.queue.mirror(kept.into_iter().map(|(_, t)| t).collect(), index);
+                self.queue.shuffle = data["shuffle"].as_bool().unwrap_or(false);
+                self.queue.repeat = match data["repeat"].as_str() {
+                    Some("all") => RepeatMode::All,
+                    Some("one") => RepeatMode::One,
+                    _ => RepeatMode::Off,
+                };
+                self.queue.suggestions = data["suggestions"].as_array().map(|s| s.iter().filter_map(track_in).collect()).unwrap_or_default();
+            }
+            News::Part(..) => {}
+            News::Notice(text, bad) => self.toast(text, bad),
+            News::Lost => {
+                self.engine.mirror(crate::mpv::PlaybackState::default());
+                self.loaded = None;
+            }
+        }
+    }
+
     // ---- listening together -----------------------------------------------------------------------
 
     pub fn in_room(&self) -> bool {
@@ -2919,6 +3039,7 @@ impl App {
                 }
             }
             Event::Engine(EngineEvent::Ended { generation, error, at_ms }) => self.song_ended(generation, error, at_ms),
+            Event::Noctorium(news) => self.noctorium_news(news),
             Event::Remote { url, result } => {
                 let loaded = match result {
                     Ok(playlist) => Loadable::Ready(playlist),
@@ -3706,6 +3827,10 @@ impl App {
             }
         } else {
             action
+        };
+        let action = match self.to_noctorium(action) {
+            Some(action) => action,
+            None => return,
         };
         match action {
             Action::People { query, list } => self.find_people(query, list),
@@ -5484,14 +5609,19 @@ impl App {
         if self.settings.lyrics_open {
             self.fetch_lyrics_if_open();
         }
-        self.watch();
-        self.update_presence();
-        self.update_account_presence();
+        // As a front-end, Noctorium keeps the timers, the presence, Connect and the scrobbles of what it plays.
+        if self.noctorium.is_none() {
+            self.watch();
+            self.update_presence();
+            self.update_account_presence();
+        }
         self.keep_tray_in_step();
         self.feed_widgets();
-        self.feed_connect();
-        self.track_listening();
-        self.crossfade_if_due();
+        if self.noctorium.is_none() {
+            self.feed_connect();
+            self.track_listening();
+            self.crossfade_if_due();
+        }
         self.poll_authorization();
         self.run_quick_search();
         if self.in_room() {
@@ -5530,7 +5660,10 @@ impl App {
     /// What closing does, whichever window: everything saved, and mpv let go.
     pub fn shut_down(&mut self) {
         self.save_spotify_tokens();
-        self.save_queue();
+        // Noctorium's queue is its own to keep.
+        if self.noctorium.is_none() {
+            self.save_queue();
+        }
         self.save_settings();
         self.engine.stop();
         // A moment for the mpv thread to let go of its player before the process ends.

@@ -38,6 +38,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 ureq = { version = "2", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Front-end mode: the player page's own connection to Noctorium, /api/live, on this computer only, so no TLS.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 dirs = "6"
 rand = "0.9"
 # shinchiro's mpv builds for Windows come as 7-Zip archives. Only the unpacking: no encryption, no C.

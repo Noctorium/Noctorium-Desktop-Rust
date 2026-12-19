@@ -122,6 +122,9 @@ pub struct Engine {
     state: Arc<Mutex<PlaybackState>>,
     generation: AtomicU64,
     own: Arc<Own>,
+    /// As a front-end (see [`crate::remote`]): what Noctorium says is playing, and when it said so. Nothing
+    /// plays here then.
+    mirrored: Mutex<Option<(PlaybackState, std::time::Instant)>>,
 }
 
 impl Engine {
@@ -166,16 +169,30 @@ impl Engine {
             state,
             generation: AtomicU64::new(0),
             own,
+            mirrored: Mutex::new(None),
         }
     }
 
     pub fn state(&self) -> PlaybackState {
+        if let Some((state, at)) = self.mirrored.lock().unwrap().clone() {
+            return mirrored_now(state, at.elapsed().as_millis() as i64);
+        }
         if self.own.playing.load(Ordering::SeqCst) {
             if let Some(player) = self.own.player.get() {
                 return own_state(&player.state(), self.generation.load(Ordering::SeqCst));
             }
         }
         self.state.lock().unwrap().clone()
+    }
+
+    /// Shows state from now on, as Noctorium's, and plays nothing here again.
+    pub fn mirror(&self, state: PlaybackState) {
+        self.stop();
+        *self.mirrored.lock().unwrap() = Some((state, std::time::Instant::now()));
+    }
+
+    pub fn mirroring(&self) -> bool {
+        self.mirrored.lock().unwrap().is_some()
     }
 
     /// Whether songs are to play on Noctorium's own player rather than mpv, from the next song.
@@ -202,6 +219,9 @@ impl Engine {
     /// second: see [`crate::songcache`].
     pub fn play_keeping(&self, url: String, user_agent: Option<String>, start_ms: i64, paused: bool, keep: Option<(PathBuf, PathBuf)>) -> u64 {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.mirroring() {
+            return generation;
+        }
         if self.own.wanted.load(Ordering::SeqCst) {
             // mpv silent first: two players never sound at once.
             let _ = self.commands.send(Cmd::Stop);
@@ -294,6 +314,17 @@ impl Engine {
     pub fn set_crossfade(&self, seconds: u32) {
         let _ = self.commands.send(Cmd::Crossfade(Duration::from_secs(seconds as u64)));
     }
+}
+
+/// A mirrored state elapsed_ms after it was said: the position moves on while it plays, up to the end.
+fn mirrored_now(mut state: PlaybackState, elapsed_ms: i64) -> PlaybackState {
+    if state.status == Status::Playing {
+        state.position_ms += elapsed_ms;
+        if state.duration_ms > 0 {
+            state.position_ms = state.position_ms.min(state.duration_ms);
+        }
+    }
+    state
 }
 
 /// Ours' state as the window reads mpv's.
@@ -834,6 +865,16 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::{cut_short, start_next_now};
+
+    #[test]
+    fn a_mirrored_song_moves_on_while_it_plays_and_stops_at_its_end() {
+        use super::{mirrored_now, PlaybackState, Status};
+        let playing = PlaybackState { status: Status::Playing, position_ms: 1_000, duration_ms: 1_500, ..Default::default() };
+        assert_eq!(mirrored_now(playing.clone(), 200).position_ms, 1_200);
+        assert_eq!(mirrored_now(playing.clone(), 9_000).position_ms, 1_500);
+        let paused = PlaybackState { status: Status::Paused, ..playing };
+        assert_eq!(mirrored_now(paused, 200).position_ms, 1_000);
+    }
 
     #[test]
     fn the_next_song_starts_the_fade_s_length_before_the_end() {
