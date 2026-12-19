@@ -41,64 +41,81 @@ pub fn rail(app: &App, ctx: &egui::Context, actions: &mut Vec<Action>) {
             ui.add_space(18.0);
             let page = &app.page;
             use crate::looks::SidebarPage as S;
-            let mut entries = [
+            // As Noctorium's desktop app lays it out: the pages, then what is playing, then the playlists, Settings at the foot.
+            let pages = [
                 ("🏠", "Home", Page::Home, None),
-                ("🎵", "Now playing", Page::NowPlaying, Some(S::NowPlaying)),
                 ("🔍", "Search", Page::Search, Some(S::Search)),
                 ("📚", "Library", Page::Library, Some(S::Library)),
-                ("☰", "Queue", Page::Queue, Some(S::Queue)),
-                ("🌐", "Services", Page::Services, Some(S::Services)),
-                ("📡", "Connect", Page::Connect, Some(S::Connect)),
                 ("⬇", "Downloads", Page::Downloads, Some(S::Downloads)),
+                ("🌐", "Services", Page::Services, Some(S::Services)),
                 ("👤", "Profile", Page::Profile, Some(S::Profile)),
-                ("⚙", "Settings", Page::Settings, None),
             ];
-            // The listener's order between Home, which leads, and Settings, which closes.
+            let playing = [
+                ("🎵", "Now playing", Page::NowPlaying, Some(S::NowPlaying)),
+                ("☰", "Queue", Page::Queue, Some(S::Queue)),
+                ("📡", "Connect", Page::Connect, Some(S::Connect)),
+            ];
             let order = app.settings.looks.sidebar_pages();
-            let last = entries.len() - 1;
-            entries[1..last].sort_by_key(|(_, _, _, part)| part.and_then(|p| order.iter().position(|o| *o == p)).unwrap_or(usize::MAX));
-            for (symbol, text, target, part) in entries {
+            let place = |part: &Option<S>| part.and_then(|p| order.iter().position(|o| *o == p)).unwrap_or(usize::MAX);
+            let entry = |ui: &mut egui::Ui, actions: &mut Vec<Action>, (symbol, text, target, part): (&str, &str, Page, Option<S>)| {
                 // Home always stays, and Settings unless its gear is on Home; the rest as Settings › Browsing has them.
                 if part.is_some_and(|p| !app.settings.looks.shows_page(p)) || (target == Page::Settings && settings_on_home(app)) {
-                    continue;
+                    return;
                 }
                 let lit = *page == target || (target == Page::Settings && matches!(page, Page::SettingsAt(_)));
                 let response = if narrow { widgets::nav(ui, &palette, symbol, "", lit).on_hover_text(text) } else { widgets::nav(ui, &palette, symbol, text, lit) };
                 if response.clicked() {
                     actions.push(Action::Open(target));
                 }
+            };
+            let heading = |ui: &mut egui::Ui, text: &str| {
+                if !narrow {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(text).font(theme::bold(11.0)).color(palette.faint));
+                    ui.add_space(4.0);
+                } else {
+                    ui.add_space(10.0);
+                }
+            };
+            let (first, rest) = pages.split_at(1);
+            let mut rest = rest.to_vec();
+            rest.sort_by_key(|e| place(&e.3));
+            let mut playing = playing.to_vec();
+            playing.sort_by_key(|e| place(&e.3));
+            for e in first.iter().cloned().chain(rest) {
+                entry(ui, actions, e);
             }
-            if narrow {
-                return;
+            heading(ui, "PLAYING");
+            for e in playing {
+                entry(ui, actions, e);
             }
-            ui.add_space(14.0);
-            ui.separator();
-            ui.add_space(8.0);
-            ui.label(RichText::new("YOUR MUSIC").font(theme::bold(11.0)).color(palette.faint));
-            ui.add_space(4.0);
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                let liked_art = app.library.liked.first().and_then(|t| t.artwork_url.as_deref());
-                if widgets::nav_playlist(ui, &palette, liked_art, &format!("♥ Liked songs · {}", app.library.liked.len()), *page == Page::Liked).clicked() {
-                    actions.push(Action::Open(Page::Liked));
-                }
-                for playlist in app.library.ordered_playlists() {
-                    let art = playlist.tracks.first().and_then(|t| t.artwork_url.as_deref());
-                    let selected = *page == Page::Playlist(playlist.id.clone());
-                    if widgets::nav_playlist(ui, &palette, art, &playlist.title, selected).clicked() {
-                        actions.push(Action::Open(Page::Playlist(playlist.id.clone())));
+            let settings_row = 46.0;
+            if !narrow {
+                heading(ui, "PLAYLISTS");
+                egui::ScrollArea::vertical().auto_shrink([false, false]).max_height((ui.available_height() - settings_row).max(40.0)).show(ui, |ui| {
+                    let liked_art = app.library.liked.first().and_then(|t| t.artwork_url.as_deref());
+                    if widgets::nav_playlist(ui, &palette, liked_art, &format!("♥ Liked songs · {}", app.library.liked.len()), *page == Page::Liked).clicked() {
+                        actions.push(Action::Open(Page::Liked));
                     }
-                }
-                for playlist in app.library.ordered_followed() {
-                    let Some(url) = &playlist.source_url else { continue };
-                    let selected = *page == Page::Remote(url.clone());
-                    if widgets::nav_playlist(ui, &palette, playlist.artwork_url.as_deref(), &playlist.title, selected).clicked() {
-                        actions.push(Action::Open(Page::Remote(url.clone())));
+                    for playlist in app.library.ordered_playlists() {
+                        let art = playlist.tracks.first().and_then(|t| t.artwork_url.as_deref());
+                        let selected = *page == Page::Playlist(playlist.id.clone());
+                        if widgets::nav_playlist(ui, &palette, art, &playlist.title, selected).clicked() {
+                            actions.push(Action::Open(Page::Playlist(playlist.id.clone())));
+                        }
                     }
-                }
-            });
+                    for playlist in app.library.ordered_followed() {
+                        let Some(url) = &playlist.source_url else { continue };
+                        let selected = *page == Page::Remote(url.clone());
+                        if widgets::nav_playlist(ui, &palette, playlist.artwork_url.as_deref(), &playlist.title, selected).clicked() {
+                            actions.push(Action::Open(Page::Remote(url.clone())));
+                        }
+                    }
+                });
+            }
+            ui.with_layout(Layout::bottom_up(Align::Min), |ui| entry(ui, actions, ("⚙", "Settings", Page::Settings, None)));
         });
 }
-
 /// The first-time setup, over the whole window: the steps of [`crate::setup`], each with Back, Next and "Skip setup".
 pub fn first_time_setup(app: &App, ctx: &egui::Context, inputs: &mut Inputs, actions: &mut Vec<Action>) {
     use crate::setup::{Step, SEARCH_MODES, SOUND, THEMES};
