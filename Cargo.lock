@@ -4126,7 +4126,7 @@ dependencies = [
 
 [[package]]
 name = "noctorium"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
