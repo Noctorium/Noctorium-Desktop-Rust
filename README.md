@@ -1,3 +1,5 @@
+> **Moved.** This is now [`rust/`](https://github.com/Noctorium/noctorium-frontends/tree/main/rust) in [noctorium-frontends](https://github.com/Noctorium/noctorium-frontends), with its history. This repository is archived; its builds are in [noctorium-frontend-builds](https://github.com/Noctorium/noctorium-frontend-builds/releases).
+
 # Noctorium Rust
 
 A front-end of Noctorium: the Kotlin desktop app's screens, drawn with [egui](https://github.com/emilk/egui).
