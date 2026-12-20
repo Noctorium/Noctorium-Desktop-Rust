@@ -1,40 +1,56 @@
-//! The services' marks, for the stream widgets: the same shapes Noctorium-Base's `ServiceMarks` draws,
+//! The services' marks, for badges beside songs and playlists: the same shapes Noctorium-Base's `ServiceMarks` draws,
 //! from Simple Icons (CC0 1.0) and Material Icons' folder (Apache License 2.0). Trademarks of the services
 //! they stand for, drawn only to say which service a song is from. Generated from the Kotlin file.
 
-use crate::domain::ProviderType;
-
 pub const VIEWPORT: u32 = 24;
 
-pub fn path(provider: ProviderType) -> &'static str {
+pub fn path(provider: &str) -> &'static str {
     match provider {
-        ProviderType::YoutubeMusic => YOUTUBE_MUSIC,
-        ProviderType::YoutubeVideo => YOUTUBE,
-        ProviderType::Soundcloud => SOUNDCLOUD,
-        ProviderType::Spotify => SPOTIFY,
-        ProviderType::Bandcamp => BANDCAMP,
-        ProviderType::Vk => VK,
-        ProviderType::AppleMusic => APPLE_MUSIC,
-        ProviderType::Deezer => DEEZER,
-        ProviderType::Tidal => TIDAL,
-        ProviderType::Local => FOLDER,
-        ProviderType::Radio => RADIO,
+        "YOUTUBE_MUSIC" => YOUTUBE_MUSIC,
+        "YOUTUBE_VIDEO" => YOUTUBE,
+        "SOUNDCLOUD" => SOUNDCLOUD,
+        "SPOTIFY" => SPOTIFY,
+        "BANDCAMP" => BANDCAMP,
+        "VK" => VK,
+        "APPLE_MUSIC" => APPLE_MUSIC,
+        "DEEZER" => DEEZER,
+        "TIDAL" => TIDAL,
+        "RADIO" => RADIO,
+        _ => FOLDER,
     }
 }
 
-pub fn colour(provider: ProviderType) -> &'static str {
+pub fn colour(provider: &str) -> &'static str {
     match provider {
-        ProviderType::YoutubeMusic => "#8B2AB8",
-        ProviderType::YoutubeVideo => "#B32C35",
-        ProviderType::Soundcloud => "#C45A16",
-        ProviderType::Spotify => "#1DB954",
-        ProviderType::Bandcamp => "#408294",
-        ProviderType::Vk => "#0077FF",
-        ProviderType::AppleMusic => "#FA243C",
-        ProviderType::Deezer => "#A238FF",
-        ProviderType::Tidal => "#000000",
-        ProviderType::Local => "#4F46E5",
-        ProviderType::Radio => "#0F8A7E",
+        "YOUTUBE_MUSIC" => "#8B2AB8",
+        "YOUTUBE_VIDEO" => "#B32C35",
+        "SOUNDCLOUD" => "#C45A16",
+        "SPOTIFY" => "#1DB954",
+        "BANDCAMP" => "#408294",
+        "VK" => "#0077FF",
+        "APPLE_MUSIC" => "#FA243C",
+        "DEEZER" => "#A238FF",
+        "TIDAL" => "#000000",
+        "RADIO" => "#0F8A7E",
+        _ => "#4F46E5",
+    }
+}
+
+/// The service's name, as Noctorium writes it.
+pub fn name(provider: &str) -> &str {
+    match provider {
+        "YOUTUBE_MUSIC" => "YouTube Music",
+        "YOUTUBE_VIDEO" => "YouTube",
+        "SOUNDCLOUD" => "SoundCloud",
+        "SPOTIFY" => "Spotify",
+        "BANDCAMP" => "Bandcamp",
+        "VK" => "VK Music",
+        "APPLE_MUSIC" => "Apple Music",
+        "DEEZER" => "Deezer",
+        "TIDAL" => "Tidal",
+        "LOCAL" => "On this computer",
+        "RADIO" => "Radio",
+        other => other,
     }
 }
 

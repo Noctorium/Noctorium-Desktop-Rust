@@ -1,68 +1,16 @@
-//! Noctorium for the desktop, in Rust: a music player for YouTube Music and SoundCloud.
-//!
-//! The same player as the Kotlin desktop -- one home, one search, one library, one queue -- on the same two
-//! programs underneath, yt-dlp to read the services and mpv to make the sound, with the window drawn by egui.
-//! Everything is in this library, so the tests reach all of it; `main.rs` only opens the window.
+//! Noctorium Rust: a front-end of Noctorium. Noctorium (the Kotlin desktop app) plays, keeps the library and the
+//! sign-ins; this window shows and steers it over the localhost wire (Noctorium-Base's `web/WIRE.md`), through the
+//! `noctorium-client` crate. Its screens follow the Kotlin desktop's, in the same order and layout.
 
-pub mod account;
-pub mod accounts;
-pub mod applemusic;
-pub mod artists;
-pub mod audio;
-pub mod bandcamp;
-pub mod bangs;
-pub mod closematch;
-pub mod connect;
-pub mod deezer;
-pub mod discord;
-pub mod domain;
-pub mod editor;
-pub mod downloads;
-pub mod gui;
-pub mod hlsrelay;
-pub mod instance;
-pub mod karaoke;
-pub mod customise;
-pub mod looks;
-pub mod morelooks;
-pub mod moods;
-pub mod songcache;
-pub mod levels;
-pub mod songfind;
-pub mod lyrics;
+pub mod app;
+pub mod icons;
+pub mod look;
 pub mod marks;
-pub mod matching;
-pub mod mpv;
-pub mod noctplaylists;
-pub mod oauth;
-pub mod platform;
-pub mod queue;
-pub mod radio;
-pub mod remote;
-pub mod sponsorblock;
-pub mod scrobble;
-pub mod services;
-pub mod setup;
-pub mod sharelink;
-pub mod secrets;
-pub mod shortcuts;
-pub mod smart;
-pub mod soundcloud;
-pub mod spotify;
-pub mod startup;
-pub mod store;
-pub mod theme;
-pub mod tidal;
-pub mod people;
-pub mod sound_motion;
-pub mod together;
-pub mod tools;
-pub mod tray;
-pub mod update;
-pub mod vk;
-pub mod widgets;
-pub mod ytdlp;
-pub mod ytmusic;
+mod pages;
+mod widgets;
+
+use noctorium_client::parts::Track;
+use serde_json::{json, Value};
 
 /// This build's version: the release tag's, which the release build passes in as NOCTORIUM_VERSION, or
 /// Cargo's for a build of one's own -- as Noctorium Stats has it.
@@ -73,3 +21,40 @@ pub fn version() -> &'static str {
         None => env!("CARGO_PKG_VERSION"),
     }
 }
+
+/// A song as the wire sends it (`WTrack`), for the commands that take a `track`.
+pub fn track_json(track: &Track) -> Value {
+    let artists = |list: &[noctorium_client::parts::Artist]| {
+        list.iter().map(|a| json!({ "id": a.id, "name": a.name, "provider": a.provider })).collect::<Vec<_>>()
+    };
+    let album = track.album.as_ref().map(|a| {
+        json!({ "id": a.id, "title": a.title, "artists": artists(&a.artists), "provider": a.provider, "artworkUrl": a.artwork_url })
+    });
+    json!({
+        "key": track.key,
+        "provider": track.provider,
+        "id": track.id,
+        "title": track.title,
+        "artists": artists(&track.artists),
+        "artistLine": track.artist_line,
+        "album": album,
+        "durationMs": track.duration_ms,
+        "artworkUrl": track.artwork_url,
+        "sourceUrl": track.source_url,
+    })
+}
+
+/// Whether the lyrics Noctorium holds (`trackKey`: the queue key, then title, artists and length after `|`) are this song's.
+pub fn lyrics_are_for(lyrics_key: Option<&str>, track: &Track) -> bool {
+    lyrics_key.is_some_and(|k| k.split('|').next() == Some(track.key.as_str()))
+}
+
+/// `3:07`, `1:02:03`: a length or a position.
+pub fn clock(ms: u64) -> String {
+    let s = ms / 1000;
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+}
+
+#[cfg(test)]
+mod tests;
